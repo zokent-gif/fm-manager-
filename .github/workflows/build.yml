@@ -1,0 +1,296 @@
+name: Build APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.9
+      - name: Generate project
+        run: |
+          mkdir -p app/src/main/java/com/example/fm app/src/main/res/xml
+          cat > settings.gradle.kts <<'EOF0'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = "FileManager"
+          include(":app")
+          EOF0
+          cat > build.gradle.kts <<'EOF1'
+          plugins {
+              id("com.android.application") version "8.5.2" apply false
+              id("org.jetbrains.kotlin.android") version "1.9.24" apply false
+          }
+          EOF1
+          cat > gradle.properties <<'EOF2'
+          android.useAndroidX=true
+          EOF2
+          cat > app/build.gradle.kts <<'EOF3'
+          plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }
+          android {
+              namespace = "com.example.fm"
+              compileSdk = 34
+              defaultConfig { applicationId = "com.example.fm"; minSdk = 24; targetSdk = 34; versionCode = 1; versionName = "1.0" }
+              compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+              kotlinOptions { jvmTarget = "17" }
+          }
+          dependencies { implementation("androidx.core:core-ktx:1.13.1") }
+          EOF3
+          cat > app/src/main/AndroidManifest.xml <<'EOF4'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/>
+              <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/>
+              <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="32"/>
+              <application android:label="fm manager" android:requestLegacyExternalStorage="true"
+                  android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
+                  <activity android:name=".MainActivity" android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.LAUNCHER"/>
+                      </intent-filter>
+                  </activity>
+                  <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.fp"
+                      android:exported="false" android:grantUriPermissions="true">
+                      <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/paths"/>
+                  </provider>
+              </application>
+          </manifest>
+          EOF4
+          cat > app/src/main/res/xml/paths.xml <<'EOF5'
+          <?xml version="1.0" encoding="utf-8"?>
+          <paths><root-path name="root" path="/"/></paths>
+          EOF5
+          cat > app/src/main/java/com/example/fm/MainActivity.kt <<'EOF6'
+          package com.example.fm
+
+          import android.app.Activity
+          import android.app.AlertDialog
+          import android.content.Intent
+          import android.content.pm.PackageManager
+          import android.net.Uri
+          import android.os.Build
+          import android.os.Bundle
+          import android.os.Environment
+          import android.provider.Settings
+          import android.view.Gravity
+          import android.view.View
+          import android.view.ViewGroup
+          import android.webkit.MimeTypeMap
+          import android.widget.*
+          import androidx.core.content.FileProvider
+          import java.io.File
+          import java.text.SimpleDateFormat
+          import java.util.*
+          import java.util.zip.*
+
+          class MainActivity : Activity() {
+              private val root: File = Environment.getExternalStorageDirectory()
+              private var cwd = root
+              private var items = listOf<File>()
+              private val sel = linkedSetOf<File>()
+              private var clip = listOf<File>()
+              private var cut = false
+              private var hidden = false
+              private var sortMode = 0
+              private var query = ""
+              private lateinit var list: ListView
+              private lateinit var pathTv: TextView
+              private val df = SimpleDateFormat("dd.MM.yy HH:mm", Locale.getDefault())
+              private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+              private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
+
+              private val adapter = object : BaseAdapter() {
+                  override fun getCount() = items.size
+                  override fun getItem(i: Int) = items[i]
+                  override fun getItemId(i: Int) = i.toLong()
+                  override fun getView(i: Int, v: View?, p: ViewGroup?): View {
+                      val f = items[i]
+                      val r = LinearLayout(this@MainActivity).apply {
+                          gravity = Gravity.CENTER_VERTICAL; setPadding(dp(12), dp(10), dp(12), dp(10))
+                          if (f in sel) setBackgroundColor(0x442F6FED)
+                      }
+                      r.addView(TextView(this@MainActivity).apply { text = icon(f); textSize = 26f })
+                      val col = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, 0, 0) }
+                      col.addView(TextView(this@MainActivity).apply { text = f.name; textSize = 16f; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.MIDDLE })
+                      val meta = (if (f.isDirectory) "${f.list()?.size ?: 0} эл." else fmt(f.length())) + " · " + df.format(Date(f.lastModified()))
+                      col.addView(TextView(this@MainActivity).apply { text = meta; textSize = 12f; setTextColor(0xFF777777.toInt()) })
+                      r.addView(col)
+                      return r
+                  }
+              }
+
+              override fun onCreate(b: Bundle?) {
+                  super.onCreate(b)
+                  val main = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; fitsSystemWindows = true }
+                  pathTv = TextView(this).apply { setPadding(dp(12), dp(10), dp(12), dp(10)); textSize = 13f; setBackgroundColor(0xFFEEEEEE.toInt()) }
+                  list = ListView(this).apply { adapter = this@MainActivity.adapter }
+                  main.addView(pathTv)
+                  main.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
+                  val bar = LinearLayout(this)
+                  fun btn(t: String, a: () -> Unit) = bar.addView(Button(this).apply { text = t; textSize = 11f; isAllCaps = false; setOnClickListener { a() } }, LinearLayout.LayoutParams(0, -2, 1f))
+                  btn("Копир.") { doClip(false) }; btn("Вырез.") { doClip(true) }; btn("Встав.") { paste() }
+                  btn("Имя") { rename() }; btn("Удал.") { delete() }; btn("⋮") { more() }
+                  main.addView(bar)
+                  setContentView(main)
+                  list.setOnItemClickListener { _, _, i, _ -> val f = items[i]; if (sel.isNotEmpty()) toggle(f) else open(f) }
+                  list.setOnItemLongClickListener { _, _, i, _ -> toggle(items[i]); true }
+              }
+
+              override fun onResume() { super.onResume(); if (hasAccess()) refresh() else askAccess() }
+              private fun hasAccess() = if (Build.VERSION.SDK_INT >= 30) Environment.isExternalStorageManager()
+                  else checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+              private fun askAccess() {
+                  if (Build.VERSION.SDK_INT >= 30) startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")))
+                  else requestPermissions(arrayOf(android.Manifest.permission.WRITE_EXTERNAL_STORAGE, android.Manifest.permission.READ_EXTERNAL_STORAGE), 1)
+              }
+              override fun onRequestPermissionsResult(c: Int, p: Array<out String>, r: IntArray) { refresh() }
+
+              @Deprecated("") override fun onBackPressed() {
+                  if (sel.isNotEmpty()) { sel.clear(); refresh() }
+                  else if (query.isNotEmpty()) { query = ""; refresh() }
+                  else if (cwd != root && cwd.parentFile != null) { cwd = cwd.parentFile!!; refresh() }
+                  else super.onBackPressed()
+              }
+
+              private fun refresh() {
+                  val base = if (query.isNotBlank()) cwd.walkTopDown().drop(1).filter { it.name.contains(query, true) }.take(500).toList()
+                  else cwd.listFiles()?.toList() ?: emptyList()
+                  val cmp = when (sortMode) { 1 -> compareByDescending<File> { it.length() }; 2 -> compareByDescending { it.lastModified() }; else -> compareBy<File, String>(String.CASE_INSENSITIVE_ORDER) { it.name } }
+                  items = base.filter { hidden || !it.name.startsWith(".") }.sortedWith(compareByDescending<File> { it.isDirectory }.then(cmp))
+                  sel.retainAll(items.toSet())
+                  pathTv.text = (if (sel.isNotEmpty()) "Выбрано: ${sel.size}  •  " else "") + (if (query.isNotBlank()) "Поиск «$query» в " else "") + cwd.path
+                  adapter.notifyDataSetChanged()
+              }
+              private fun toggle(f: File) { if (!sel.remove(f)) sel.add(f); refresh() }
+
+              private fun open(f: File) {
+                  if (f.isDirectory) { cwd = f; query = ""; refresh(); return }
+                  if (f.extension.equals("zip", true)) {
+                      AlertDialog.Builder(this).setTitle(f.name).setItems(arrayOf("Распаковать сюда", "Открыть другим приложением")) { _, w -> if (w == 0) unzip(f) else view(f) }.show()
+                  } else view(f)
+              }
+              private fun mime(f: File) = MimeTypeMap.getSingleton().getMimeTypeFromExtension(f.extension.lowercase()) ?: "*/*"
+              private fun uri(f: File) = FileProvider.getUriForFile(this, "$packageName.fp", f)
+              private fun view(f: File) = try {
+                  startActivity(Intent.createChooser(Intent(Intent.ACTION_VIEW).setDataAndType(uri(f), mime(f)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Открыть"))
+              } catch (e: Exception) { toast("Нет приложения для этого файла") }
+              private fun share() = try {
+                  startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType(mime(sel.first())).putExtra(Intent.EXTRA_STREAM, uri(sel.first())).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Поделиться"))
+              } catch (e: Exception) { toast("Не удалось поделиться") }
+
+              private fun bg(work: () -> String?) = Thread {
+                  val msg = try { work() } catch (e: Exception) { e.message ?: "Ошибка" }
+                  runOnUiThread { sel.clear(); refresh(); msg?.let { toast(it) } }
+              }.start()
+
+              private fun uniq(f: File): File {
+                  if (!f.exists()) return f
+                  var n = 1; val b = f.nameWithoutExtension; val e = if (f.extension.isEmpty()) "" else "." + f.extension
+                  while (true) { val c = File(f.parentFile, "$b ($n)$e"); if (!c.exists()) return c; n++ }
+              }
+              private fun need(): Boolean { if (sel.isEmpty()) toast("Долгое нажатие — выбрать файл"); return sel.isEmpty() }
+
+              private fun doClip(c: Boolean) { if (need()) return; clip = sel.toList(); cut = c; sel.clear(); refresh(); toast(if (c) "Вырезано: ${clip.size}" else "Скопировано: ${clip.size}") }
+              private fun paste() {
+                  if (clip.isEmpty()) { toast("Буфер пуст"); return }
+                  val src = clip; val mv = cut; clip = emptyList()
+                  bg {
+                      for (f in src) {
+                          if (f.isDirectory && (cwd == f || cwd.path.startsWith(f.path + "/"))) return@bg "Нельзя вставить папку в себя"
+                          val t = uniq(File(cwd, f.name))
+                          if (mv) { if (!f.renameTo(t)) { f.copyRecursively(t); f.deleteRecursively() } } else f.copyRecursively(t)
+                      }
+                      "Готово"
+                  }
+              }
+              private fun input(title: String, def: String, ok: (String) -> Unit) {
+                  val e = EditText(this).apply { setText(def); setSelectAllOnFocus(true) }
+                  AlertDialog.Builder(this).setTitle(title).setView(e).setPositiveButton("ОК") { _, _ -> e.text.toString().trim().let { if (it.isNotEmpty() && !it.contains('/')) ok(it) } }.setNegativeButton("Отмена", null).show()
+              }
+              private fun rename() {
+                  if (sel.size != 1) { toast("Выберите один элемент"); return }
+                  val f = sel.first()
+                  input("Переименовать", f.name) { n -> bg { if (File(f.parentFile, n).exists()) "Имя уже занято" else if (f.renameTo(File(f.parentFile, n))) null else "Не удалось" } }
+              }
+              private fun delete() {
+                  if (need()) return
+                  val l = sel.toList()
+                  AlertDialog.Builder(this).setTitle("Удалить ${l.size} эл.?").setMessage("Это действие нельзя отменить.")
+                      .setPositiveButton("Удалить") { _, _ -> bg { l.forEach { it.deleteRecursively() }; "Удалено" } }.setNegativeButton("Отмена", null).show()
+              }
+              private fun zip() {
+                  if (need()) return
+                  val l = sel.toList()
+                  input("Имя архива", if (l.size == 1) l[0].nameWithoutExtension + ".zip" else "archive.zip") { n ->
+                      bg {
+                          val out = uniq(File(cwd, if (n.endsWith(".zip", true)) n else "$n.zip"))
+                          ZipOutputStream(out.outputStream().buffered()).use { z ->
+                              for (f in l) f.walkTopDown().filter { it.isFile && it != out }.forEach {
+                                  z.putNextEntry(ZipEntry(it.relativeTo(f.parentFile!!).path)); it.inputStream().use { i -> i.copyTo(z) }; z.closeEntry()
+                              }
+                          }
+                          "Архив создан"
+                      }
+                  }
+              }
+              private fun unzip(f: File) = bg {
+                  val dest = uniq(File(f.parentFile, f.nameWithoutExtension)); dest.mkdirs()
+                  ZipInputStream(f.inputStream().buffered()).use { z ->
+                      var e = z.nextEntry
+                      while (e != null) {
+                          val o = File(dest, e.name)
+                          if (!o.canonicalPath.startsWith(dest.canonicalPath + File.separator)) throw SecurityException("Небезопасный архив")
+                          if (e.isDirectory) o.mkdirs() else { o.parentFile?.mkdirs(); o.outputStream().use { z.copyTo(it) } }
+                          e = z.nextEntry
+                      }
+                  }
+                  "Распаковано в ${dest.name}"
+              }
+              private fun info() {
+                  if (need()) return
+                  val sz = sel.sumOf { f -> f.walkTopDown().filter { it.isFile }.sumOf { it.length() } }
+                  val cnt = sel.sumOf { f -> f.walkTopDown().count { it.isFile } }
+                  val msg = "Размер: ${fmt(sz)}\nФайлов: $cnt" + if (sel.size == 1) "\nИзменён: ${df.format(Date(sel.first().lastModified()))}\nПуть: ${sel.first().path}" else ""
+                  AlertDialog.Builder(this).setTitle(if (sel.size == 1) sel.first().name else "Выбрано: ${sel.size}").setMessage(msg).setPositiveButton("ОК", null).show()
+              }
+              private fun more() {
+                  val o = arrayOf("Создать папку", "Создать файл", "В ZIP", "Распаковать", "Поделиться", "Свойства", "Выделить все", "Поиск", "Сортировка", if (hidden) "Скрыть скрытые" else "Показать скрытые", "Домой (память)")
+                  AlertDialog.Builder(this).setItems(o) { _, w ->
+                      when (w) {
+                          0 -> input("Новая папка", "Новая папка") { n -> bg { if (uniq(File(cwd, n)).mkdirs()) null else "Не удалось" } }
+                          1 -> input("Новый файл", "новый.txt") { n -> bg { if (uniq(File(cwd, n)).createNewFile()) null else "Не удалось" } }
+                          2 -> zip()
+                          3 -> if (sel.size == 1 && sel.first().extension.equals("zip", true)) unzip(sel.first()) else toast("Выберите один .zip")
+                          4 -> if (sel.size == 1 && sel.first().isFile) share() else toast("Выберите один файл")
+                          5 -> info()
+                          6 -> { sel.addAll(items); refresh() }
+                          7 -> input("Поиск", query) { query = it; refresh() }
+                          8 -> AlertDialog.Builder(this).setItems(arrayOf("По имени", "По размеру", "По дате")) { _, s -> sortMode = s; refresh() }.show()
+                          9 -> { hidden = !hidden; refresh() }
+                          10 -> { cwd = root; query = ""; refresh() }
+                      }
+                  }.show()
+              }
+              private fun icon(f: File) = if (f.isDirectory) "📁" else when (f.extension.lowercase()) {
+                  "zip", "rar", "7z", "tar", "gz" -> "🗜️"; "jpg", "jpeg", "png", "gif", "webp" -> "🖼️"
+                  "mp3", "wav", "ogg", "flac", "m4a" -> "🎵"; "mp4", "mkv", "webm", "avi" -> "🎬"
+                  "txt", "md", "pdf", "doc", "docx" -> "📄"; "apk" -> "🤖"; else -> "📎"
+              }
+              private fun fmt(b: Long) = when { b < 1024 -> "$b Б"; b < 1048576 -> "%.1f КБ".format(b / 1024.0); b < 1073741824 -> "%.1f МБ".format(b / 1048576.0); else -> "%.2f ГБ".format(b / 1073741824.0) }
+          }
+          EOF6
+      - name: Build
+        run: gradle assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FileManager-apk
+          path: app/build/outputs/apk/debug/*.apk
