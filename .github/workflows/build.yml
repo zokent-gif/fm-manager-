@@ -38,11 +38,15 @@ jobs:
           android {
               namespace = "com.example.fm"
               compileSdk = 34
-              defaultConfig { applicationId = "com.example.fm"; minSdk = 24; targetSdk = 34; versionCode = 1; versionName = "1.0" }
+              defaultConfig { applicationId = "com.example.fm"; minSdk = 24; targetSdk = 34; versionCode = 2; versionName = "1.1" }
               compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
               kotlinOptions { jvmTarget = "17" }
           }
-          dependencies { implementation("androidx.core:core-ktx:1.13.1") }
+          dependencies {
+              implementation("androidx.core:core-ktx:1.13.1")
+              implementation("dev.rikka.shizuku:api:13.1.5")
+              implementation("dev.rikka.shizuku:provider:13.1.5")
+          }
           EOF3
           cat > app/src/main/AndroidManifest.xml <<'EOF4'
           <?xml version="1.0" encoding="utf-8"?>
@@ -50,6 +54,7 @@ jobs:
               <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/>
               <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/>
               <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="32"/>
+              <queries><package android:name="moe.shizuku.privileged.api"/></queries>
               <application android:label="fm manager" android:requestLegacyExternalStorage="true"
                   android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
                   <activity android:name=".MainActivity" android:exported="true">
@@ -62,6 +67,9 @@ jobs:
                       android:exported="false" android:grantUriPermissions="true">
                       <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/paths"/>
                   </provider>
+                  <provider android:name="rikka.shizuku.ShizukuProvider" android:authorities="${applicationId}.shizuku"
+                      android:multiprocess="false" android:enabled="true" android:exported="true"
+                      android:permission="android.permission.INTERACT_ACROSS_USERS_FULL"/>
               </application>
           </manifest>
           EOF4
@@ -74,28 +82,66 @@ jobs:
 
           import android.app.Activity
           import android.app.AlertDialog
+          import android.content.Context
           import android.content.Intent
           import android.content.pm.PackageManager
+          import android.graphics.*
+          import android.graphics.drawable.ColorDrawable
+          import android.graphics.drawable.GradientDrawable
           import android.net.Uri
           import android.os.Build
           import android.os.Bundle
           import android.os.Environment
           import android.provider.Settings
+          import android.text.TextUtils
+          import android.util.TypedValue
           import android.view.Gravity
           import android.view.View
           import android.view.ViewGroup
           import android.webkit.MimeTypeMap
           import android.widget.*
           import androidx.core.content.FileProvider
+          import rikka.shizuku.Shizuku
           import java.io.File
           import java.text.SimpleDateFormat
           import java.util.*
           import java.util.zip.*
 
+          /** Собственные векторные значки (без эмодзи): папка, файл с расширением, галочка выбора. */
+          class IconView(c: Context) : View(c) {
+              var dir = false; var checked = false; var color = 0; var label = ""
+              private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+              override fun onDraw(cv: Canvas) {
+                  val w = width.toFloat(); val h = height.toFloat()
+                  if (checked) {
+                      p.style = Paint.Style.FILL; p.color = 0xFF2F6FED.toInt(); cv.drawCircle(w / 2, h / 2, w * .42f, p)
+                      p.style = Paint.Style.STROKE; p.color = Color.WHITE; p.strokeWidth = w * .08f; p.strokeCap = Paint.Cap.ROUND; p.strokeJoin = Paint.Join.ROUND
+                      val ch = Path().apply { moveTo(w * .3f, h * .52f); lineTo(w * .45f, h * .66f); lineTo(w * .72f, h * .36f) }
+                      cv.drawPath(ch, p); return
+                  }
+                  p.style = Paint.Style.FILL
+                  if (dir) {
+                      p.color = 0xFFE59A1F.toInt(); cv.drawRoundRect(w * .06f, h * .16f, w * .46f, h * .44f, w * .07f, w * .07f, p)
+                      p.color = 0xFFFFB82E.toInt(); cv.drawRoundRect(w * .06f, h * .28f, w * .94f, h * .8f, w * .11f, w * .11f, p)
+                      p.color = 0x33FFFFFF; cv.drawRoundRect(w * .06f, h * .28f, w * .94f, h * .42f, w * .11f, w * .11f, p)
+                  } else {
+                      p.color = color; cv.drawRoundRect(w * .16f, h * .06f, w * .84f, h * .94f, w * .1f, w * .1f, p)
+                      p.color = Color.WHITE; cv.drawPath(Path().apply { moveTo(w * .56f, h * .06f); lineTo(w * .84f, h * .06f); lineTo(w * .84f, h * .34f); close() }, p)
+                      p.color = 0x66FFFFFF; cv.drawPath(Path().apply { moveTo(w * .56f, h * .06f); lineTo(w * .84f, h * .34f); lineTo(w * .56f, h * .34f); close() }, p)
+                      if (label.isNotEmpty()) {
+                          p.color = Color.WHITE; p.typeface = Typeface.DEFAULT_BOLD; p.textAlign = Paint.Align.CENTER
+                          p.textSize = if (label.length > 3) w * .17f else w * .21f
+                          cv.drawText(label.uppercase(), w / 2, h * .78f, p)
+                      }
+                  }
+              }
+          }
+
           class MainActivity : Activity() {
               private val root: File = Environment.getExternalStorageDirectory()
               private var cwd = root
               private var items = listOf<File>()
+              private val meta = HashMap<String, Triple<Boolean, Long, Long>>()
               private val sel = linkedSetOf<File>()
               private var clip = listOf<File>()
               private var cut = false
@@ -103,48 +149,119 @@ jobs:
               private var sortMode = 0
               private var query = ""
               private lateinit var list: ListView
+              private lateinit var top: LinearLayout
+              private lateinit var titleTv: TextView
               private lateinit var pathTv: TextView
+              private lateinit var cancelTv: TextView
+              private lateinit var empty: TextView
+              private val prefs by lazy { getSharedPreferences("fm", 0) }
               private val df = SimpleDateFormat("dd.MM.yy HH:mm", Locale.getDefault())
+              private val shzListener = Shizuku.OnRequestPermissionResultListener { _, _ -> runOnUiThread { refresh() } }
               private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
               private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
+
+              // ---------- Shizuku ----------
+              private fun restricted(f: File) = listOf("data", "obb").any { f.path == "${root.path}/Android/$it" || f.path.startsWith("${root.path}/Android/$it/") }
+              private fun shzReady() = prefs.getBoolean("shz", false) && try { Shizuku.pingBinder() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED } catch (t: Throwable) { false }
+              private fun shzStatus() = try {
+                  if (!Shizuku.pingBinder()) "Shizuku не запущен. Запустите его в приложении Shizuku."
+                  else if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) "Shizuku запущен, но приложению не выдано разрешение."
+                  else "Shizuku подключён."
+              } catch (t: Throwable) { "Shizuku недоступен" }
+              private fun shzAsk() { try { if (!Shizuku.pingBinder()) toast("Сначала запустите Shizuku") else if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) Shizuku.requestPermission(100) } catch (t: Throwable) { toast("Shizuku недоступен") } }
+              private fun q(s: String) = "'" + s.replace("'", "'\\''") + "'"
+              private fun sh(cmd: String): Pair<Int, String> = try {
+                  val m = Shizuku::class.java.getDeclaredMethod("newProcess", Array<String>::class.java, Array<String>::class.java, String::class.java)
+                  m.isAccessible = true
+                  val p = m.invoke(null, arrayOf("sh", "-c", cmd), null, null) as Process
+                  val o = p.inputStream.bufferedReader().readText(); val e = p.errorStream.bufferedReader().readText()
+                  p.waitFor() to (o + e)
+              } catch (t: Throwable) { -1 to (t.message ?: "ошибка Shizuku") }
+              private fun useSh(vararg f: File) = f.any { restricted(it) }
+
+              // ---------- атрибуты файлов ----------
+              private fun isDir(f: File) = meta[f.path]?.first ?: f.isDirectory
+              private fun len(f: File) = meta[f.path]?.second ?: f.length()
+              private fun mod(f: File) = meta[f.path]?.third ?: f.lastModified()
+              private fun exists(f: File) = if (useSh(f)) sh("test -e ${q(f.path)}").first == 0 else f.exists()
+              private fun listDir(d: File): List<File> {
+                  meta.clear()
+                  if (restricted(d)) {
+                      if (!shzReady()) return emptyList()
+                      return sh("cd ${q(d.path)} && stat -c '%F|%s|%Y|%n' * .[!.]* ..?* 2>/dev/null").second.lines().mapNotNull { l ->
+                          val s = l.split("|", limit = 4)
+                          if (s.size < 4) null else File(d, s[3]).also { meta[it.path] = Triple(s[0] == "directory", s[1].toLongOrNull() ?: 0L, (s[2].toLongOrNull() ?: 0L) * 1000) }
+                      }
+                  }
+                  return d.listFiles()?.toList() ?: emptyList()
+              }
+
+              // ---------- оформление ----------
+              private fun kind(f: File): Pair<Int, String> {
+                  val e = f.extension.lowercase()
+                  val c = when (e) {
+                      "zip", "rar", "7z", "tar", "gz", "xz" -> 0xFFF59E0B; "jpg", "jpeg", "png", "gif", "webp", "bmp" -> 0xFF10B981
+                      "mp3", "wav", "ogg", "flac", "m4a", "aac" -> 0xFF8B5CF6; "mp4", "mkv", "webm", "avi", "mov" -> 0xFFEF4444
+                      "pdf" -> 0xFFDC2626; "doc", "docx", "xls", "xlsx", "ppt", "pptx" -> 0xFF3B82F6
+                      "txt", "md", "log", "json", "xml", "html", "csv" -> 0xFF64748B; "apk", "obb" -> 0xFF16A34A; else -> 0xFF94A3B8
+                  }
+                  return c.toInt() to e.take(4)
+              }
+              private fun ripple(): android.graphics.drawable.Drawable? {
+                  val tv = TypedValue(); theme.resolveAttribute(android.R.attr.selectableItemBackground, tv, true); return getDrawable(tv.resourceId)
+              }
 
               private val adapter = object : BaseAdapter() {
                   override fun getCount() = items.size
                   override fun getItem(i: Int) = items[i]
                   override fun getItemId(i: Int) = i.toLong()
                   override fun getView(i: Int, v: View?, p: ViewGroup?): View {
-                      val f = items[i]
-                      val r = LinearLayout(this@MainActivity).apply {
+                      val f = items[i]; val d = isDir(f); val ck = f in sel; val ctx = this@MainActivity
+                      val card = LinearLayout(ctx).apply {
                           gravity = Gravity.CENTER_VERTICAL; setPadding(dp(12), dp(10), dp(12), dp(10))
-                          if (f in sel) setBackgroundColor(0x442F6FED)
+                          background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(if (ck) 0xFFE3ECFF.toInt() else Color.WHITE) }
                       }
-                      r.addView(TextView(this@MainActivity).apply { text = icon(f); textSize = 26f })
-                      val col = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, 0, 0) }
-                      col.addView(TextView(this@MainActivity).apply { text = f.name; textSize = 16f; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.MIDDLE })
-                      val meta = (if (f.isDirectory) "${f.list()?.size ?: 0} эл." else fmt(f.length())) + " · " + df.format(Date(f.lastModified()))
-                      col.addView(TextView(this@MainActivity).apply { text = meta; textSize = 12f; setTextColor(0xFF777777.toInt()) })
-                      r.addView(col)
-                      return r
+                      card.addView(IconView(ctx).apply { dir = d; checked = ck; if (!d) { val k = kind(f); color = k.first; label = k.second } }, LinearLayout.LayoutParams(dp(42), dp(42)))
+                      val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), 0, 0, 0) }
+                      col.addView(TextView(ctx).apply { text = f.name; textSize = 16f; setTextColor(0xFF1F2937.toInt()); maxLines = 1; ellipsize = TextUtils.TruncateAt.MIDDLE })
+                      val info = (if (d) (if (meta.containsKey(f.path)) "Папка" else "${f.list()?.size ?: 0} эл.") else fmt(len(f))) + "  •  " + df.format(Date(mod(f)))
+                      col.addView(TextView(ctx).apply { text = info; textSize = 12f; setTextColor(0xFF6B7280.toInt()) })
+                      card.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
+                      return FrameLayout(ctx).apply { setPadding(dp(10), dp(3), dp(10), dp(3)); addView(card, FrameLayout.LayoutParams(-1, -2)) }
                   }
               }
 
               override fun onCreate(b: Bundle?) {
                   super.onCreate(b)
-                  val main = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; fitsSystemWindows = true }
-                  pathTv = TextView(this).apply { setPadding(dp(12), dp(10), dp(12), dp(10)); textSize = 13f; setBackgroundColor(0xFFEEEEEE.toInt()) }
-                  list = ListView(this).apply { adapter = this@MainActivity.adapter }
-                  main.addView(pathTv)
-                  main.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
-                  val bar = LinearLayout(this)
-                  fun btn(t: String, a: () -> Unit) = bar.addView(Button(this).apply { text = t; textSize = 11f; isAllCaps = false; setOnClickListener { a() } }, LinearLayout.LayoutParams(0, -2, 1f))
-                  btn("Копир.") { doClip(false) }; btn("Вырез.") { doClip(true) }; btn("Встав.") { paste() }
-                  btn("Имя") { rename() }; btn("Удал.") { delete() }; btn("⋮") { more() }
-                  main.addView(bar)
-                  setContentView(main)
+                  hidden = prefs.getBoolean("hid", false)
+                  try { Shizuku.addRequestPermissionResultListener(shzListener) } catch (t: Throwable) {}
+                  val page = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; fitsSystemWindows = true; setBackgroundColor(0xFFF3F4F6.toInt()) }
+                  top = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(18), dp(14), dp(18), dp(14)) }
+                  val tcol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                  titleTv = TextView(this).apply { textSize = 20f; setTextColor(Color.WHITE); typeface = Typeface.DEFAULT_BOLD; maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
+                  pathTv = TextView(this).apply { textSize = 12f; setTextColor(0xCCFFFFFF.toInt()); maxLines = 1; ellipsize = TextUtils.TruncateAt.START }
+                  tcol.addView(titleTv); tcol.addView(pathTv)
+                  cancelTv = TextView(this).apply { text = "Отмена"; textSize = 14f; setTextColor(Color.WHITE); typeface = Typeface.DEFAULT_BOLD; setPadding(dp(12), dp(8), dp(4), dp(8)); setOnClickListener { sel.clear(); refresh() } }
+                  top.addView(tcol, LinearLayout.LayoutParams(0, -2, 1f)); top.addView(cancelTv)
+                  page.addView(top)
+                  list = ListView(this).apply { adapter = this@MainActivity.adapter; divider = null; dividerHeight = 0; selector = ColorDrawable(0); setPadding(0, dp(6), 0, dp(6)); clipToPadding = false }
+                  empty = TextView(this).apply { textSize = 15f; setTextColor(0xFF6B7280.toInt()); gravity = Gravity.CENTER; setPadding(dp(30), dp(30), dp(30), dp(30)) }
+                  list.emptyView = empty
+                  val fl = FrameLayout(this); fl.addView(list); fl.addView(empty, FrameLayout.LayoutParams(-1, -1))
+                  page.addView(fl, LinearLayout.LayoutParams(-1, 0, 1f))
+                  val bar = LinearLayout(this).apply { setBackgroundColor(Color.WHITE); elevation = dp(8).toFloat(); setPadding(dp(4), dp(2), dp(4), dp(2)) }
+                  fun btn(t: String, col: Int, a: () -> Unit) = bar.addView(TextView(this).apply {
+                      text = t; textSize = 13f; setTextColor(col); typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER; background = ripple(); setPadding(0, dp(14), 0, dp(14)); setOnClickListener { a() }
+                  }, LinearLayout.LayoutParams(0, -2, 1f))
+                  val blue = 0xFF2F6FED.toInt()
+                  btn("Копия", blue) { doClip(false) }; btn("Вырезать", blue) { doClip(true) }; btn("Вставить", blue) { paste() }
+                  btn("Имя", blue) { rename() }; btn("Удалить", 0xFFD93025.toInt()) { delete() }; btn("Ещё", blue) { more() }
+                  page.addView(bar)
+                  setContentView(page)
                   list.setOnItemClickListener { _, _, i, _ -> val f = items[i]; if (sel.isNotEmpty()) toggle(f) else open(f) }
                   list.setOnItemLongClickListener { _, _, i, _ -> toggle(items[i]); true }
               }
-
+              override fun onDestroy() { super.onDestroy(); try { Shizuku.removeRequestPermissionResultListener(shzListener) } catch (t: Throwable) {} }
               override fun onResume() { super.onResume(); if (hasAccess()) refresh() else askAccess() }
               private fun hasAccess() = if (Build.VERSION.SDK_INT >= 30) Environment.isExternalStorageManager()
                   else checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
@@ -153,7 +270,6 @@ jobs:
                   else requestPermissions(arrayOf(android.Manifest.permission.WRITE_EXTERNAL_STORAGE, android.Manifest.permission.READ_EXTERNAL_STORAGE), 1)
               }
               override fun onRequestPermissionsResult(c: Int, p: Array<out String>, r: IntArray) { refresh() }
-
               @Deprecated("") override fun onBackPressed() {
                   if (sel.isNotEmpty()) { sel.clear(); refresh() }
                   else if (query.isNotEmpty()) { query = ""; refresh() }
@@ -162,21 +278,28 @@ jobs:
               }
 
               private fun refresh() {
-                  val base = if (query.isNotBlank()) cwd.walkTopDown().drop(1).filter { it.name.contains(query, true) }.take(500).toList()
-                  else cwd.listFiles()?.toList() ?: emptyList()
-                  val cmp = when (sortMode) { 1 -> compareByDescending<File> { it.length() }; 2 -> compareByDescending { it.lastModified() }; else -> compareBy<File, String>(String.CASE_INSENSITIVE_ORDER) { it.name } }
-                  items = base.filter { hidden || !it.name.startsWith(".") }.sortedWith(compareByDescending<File> { it.isDirectory }.then(cmp))
+                  var base = listDir(cwd)
+                  if (query.isNotBlank()) base = if (restricted(cwd)) base.filter { it.name.contains(query, true) } else cwd.walkTopDown().drop(1).filter { it.name.contains(query, true) }.take(500).toList()
+                  val cmp = when (sortMode) { 1 -> compareByDescending<File> { len(it) }; 2 -> compareByDescending { mod(it) }; else -> compareBy<File, String>(String.CASE_INSENSITIVE_ORDER) { it.name } }
+                  items = base.filter { hidden || !it.name.startsWith(".") }.sortedWith(compareByDescending<File> { isDir(it) }.then(cmp))
                   sel.retainAll(items.toSet())
-                  pathTv.text = (if (sel.isNotEmpty()) "Выбрано: ${sel.size}  •  " else "") + (if (query.isNotBlank()) "Поиск «$query» в " else "") + cwd.path
+                  val selecting = sel.isNotEmpty()
+                  val c = if (selecting) 0xFF2F6FED.toInt() else 0xFF1E293B.toInt()
+                  top.setBackgroundColor(c); window.statusBarColor = c
+                  cancelTv.visibility = if (selecting) View.VISIBLE else View.GONE
+                  titleTv.text = if (selecting) "Выбрано: ${sel.size}" else if (cwd == root) "Память телефона" else cwd.name
+                  pathTv.text = (if (query.isNotBlank()) "Поиск «$query» • " else "") + cwd.path
+                  empty.text = if (restricted(cwd) && !shzReady()) "Нет доступа к этой папке.\nВключите Shizuku: Ещё → Настройки" else "Здесь пусто"
                   adapter.notifyDataSetChanged()
               }
               private fun toggle(f: File) { if (!sel.remove(f)) sel.add(f); refresh() }
 
+              // ---------- открытие ----------
               private fun open(f: File) {
-                  if (f.isDirectory) { cwd = f; query = ""; refresh(); return }
-                  if (f.extension.equals("zip", true)) {
-                      AlertDialog.Builder(this).setTitle(f.name).setItems(arrayOf("Распаковать сюда", "Открыть другим приложением")) { _, w -> if (w == 0) unzip(f) else view(f) }.show()
-                  } else view(f)
+                  if (isDir(f)) { cwd = f; query = ""; refresh(); return }
+                  if (restricted(f)) { toast("Скопируйте файл в обычную папку, чтобы открыть"); return }
+                  if (f.extension.equals("zip", true)) AlertDialog.Builder(this).setTitle(f.name).setItems(arrayOf("Распаковать сюда", "Открыть другим приложением")) { _, w -> if (w == 0) unzip(f) else view(f) }.show()
+                  else view(f)
               }
               private fun mime(f: File) = MimeTypeMap.getSingleton().getMimeTypeFromExtension(f.extension.lowercase()) ?: "*/*"
               private fun uri(f: File) = FileProvider.getUriForFile(this, "$packageName.fp", f)
@@ -187,17 +310,19 @@ jobs:
                   startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType(mime(sel.first())).putExtra(Intent.EXTRA_STREAM, uri(sel.first())).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Поделиться"))
               } catch (e: Exception) { toast("Не удалось поделиться") }
 
+              // ---------- операции ----------
               private fun bg(work: () -> String?) = Thread {
                   val msg = try { work() } catch (e: Exception) { e.message ?: "Ошибка" }
                   runOnUiThread { sel.clear(); refresh(); msg?.let { toast(it) } }
               }.start()
-
               private fun uniq(f: File): File {
-                  if (!f.exists()) return f
+                  if (!exists(f)) return f
                   var n = 1; val b = f.nameWithoutExtension; val e = if (f.extension.isEmpty()) "" else "." + f.extension
-                  while (true) { val c = File(f.parentFile, "$b ($n)$e"); if (!c.exists()) return c; n++ }
+                  while (true) { val c = File(f.parentFile, "$b ($n)$e"); if (!exists(c)) return c; n++ }
               }
               private fun need(): Boolean { if (sel.isEmpty()) toast("Долгое нажатие — выбрать файл"); return sel.isEmpty() }
+              private fun noShz(): Boolean { if (sel.any { restricted(it) }) { toast("Для этой папки: копировать, вырезать, имя, удалить"); return true }; return false }
+              private fun shErr(r: Pair<Int, String>) = if (r.first == 0) null else "Ошибка: " + r.second.trim().take(80)
 
               private fun doClip(c: Boolean) { if (need()) return; clip = sel.toList(); cut = c; sel.clear(); refresh(); toast(if (c) "Вырезано: ${clip.size}" else "Скопировано: ${clip.size}") }
               private fun paste() {
@@ -205,42 +330,50 @@ jobs:
                   val src = clip; val mv = cut; clip = emptyList()
                   bg {
                       for (f in src) {
-                          if (f.isDirectory && (cwd == f || cwd.path.startsWith(f.path + "/"))) return@bg "Нельзя вставить папку в себя"
+                          if (cwd == f || cwd.path.startsWith(f.path + "/")) return@bg "Нельзя вставить папку в себя"
                           val t = uniq(File(cwd, f.name))
-                          if (mv) { if (!f.renameTo(t)) { f.copyRecursively(t); f.deleteRecursively() } } else f.copyRecursively(t)
+                          if (useSh(f, t)) {
+                              if (!shzReady()) return@bg "Нужен Shizuku"
+                              shErr(sh((if (mv) "mv " else "cp -r ") + "${q(f.path)} ${q(t.path)}"))?.let { return@bg it }
+                          } else if (mv) { if (!f.renameTo(t)) { f.copyRecursively(t); f.deleteRecursively() } } else f.copyRecursively(t)
                       }
                       "Готово"
                   }
               }
               private fun input(title: String, def: String, ok: (String) -> Unit) {
                   val e = EditText(this).apply { setText(def); setSelectAllOnFocus(true) }
-                  AlertDialog.Builder(this).setTitle(title).setView(e).setPositiveButton("ОК") { _, _ -> e.text.toString().trim().let { if (it.isNotEmpty() && !it.contains('/')) ok(it) } }.setNegativeButton("Отмена", null).show()
+                  val box = FrameLayout(this).apply { setPadding(dp(20), dp(8), dp(20), 0); addView(e) }
+                  AlertDialog.Builder(this).setTitle(title).setView(box).setPositiveButton("ОК") { _, _ -> e.text.toString().trim().let { if (it.isNotEmpty() && !it.contains('/')) ok(it) } }.setNegativeButton("Отмена", null).show()
               }
               private fun rename() {
                   if (sel.size != 1) { toast("Выберите один элемент"); return }
                   val f = sel.first()
-                  input("Переименовать", f.name) { n -> bg { if (File(f.parentFile, n).exists()) "Имя уже занято" else if (f.renameTo(File(f.parentFile, n))) null else "Не удалось" } }
+                  input("Переименовать", f.name) { n -> bg {
+                      val t = File(f.parentFile, n)
+                      if (exists(t)) "Имя уже занято"
+                      else if (useSh(f)) shErr(sh("mv ${q(f.path)} ${q(t.path)}"))
+                      else if (f.renameTo(t)) null else "Не удалось"
+                  } }
               }
               private fun delete() {
                   if (need()) return
                   val l = sel.toList()
-                  AlertDialog.Builder(this).setTitle("Удалить ${l.size} эл.?").setMessage("Это действие нельзя отменить.")
-                      .setPositiveButton("Удалить") { _, _ -> bg { l.forEach { it.deleteRecursively() }; "Удалено" } }.setNegativeButton("Отмена", null).show()
+                  AlertDialog.Builder(this).setTitle("Удалить: ${l.size}?").setMessage("Это действие нельзя отменить.")
+                      .setPositiveButton("Удалить") { _, _ -> bg { var r: String? = "Удалено"; l.forEach { if (useSh(it)) { shErr(sh("rm -rf ${q(it.path)}"))?.let { e -> r = e } } else it.deleteRecursively() }; r } }
+                      .setNegativeButton("Отмена", null).show()
               }
               private fun zip() {
-                  if (need()) return
+                  if (need() || noShz()) return
                   val l = sel.toList()
-                  input("Имя архива", if (l.size == 1) l[0].nameWithoutExtension + ".zip" else "archive.zip") { n ->
-                      bg {
-                          val out = uniq(File(cwd, if (n.endsWith(".zip", true)) n else "$n.zip"))
-                          ZipOutputStream(out.outputStream().buffered()).use { z ->
-                              for (f in l) f.walkTopDown().filter { it.isFile && it != out }.forEach {
-                                  z.putNextEntry(ZipEntry(it.relativeTo(f.parentFile!!).path)); it.inputStream().use { i -> i.copyTo(z) }; z.closeEntry()
-                              }
+                  input("Имя архива", if (l.size == 1) l[0].nameWithoutExtension + ".zip" else "archive.zip") { n -> bg {
+                      val out = uniq(File(cwd, if (n.endsWith(".zip", true)) n else "$n.zip"))
+                      ZipOutputStream(out.outputStream().buffered()).use { z ->
+                          for (f in l) f.walkTopDown().filter { it.isFile && it != out }.forEach {
+                              z.putNextEntry(ZipEntry(it.relativeTo(f.parentFile!!).path)); it.inputStream().use { i -> i.copyTo(z) }; z.closeEntry()
                           }
-                          "Архив создан"
                       }
-                  }
+                      "Архив создан"
+                  } }
               }
               private fun unzip(f: File) = bg {
                   val dest = uniq(File(f.parentFile, f.nameWithoutExtension)); dest.mkdirs()
@@ -257,33 +390,39 @@ jobs:
               }
               private fun info() {
                   if (need()) return
-                  val sz = sel.sumOf { f -> f.walkTopDown().filter { it.isFile }.sumOf { it.length() } }
-                  val cnt = sel.sumOf { f -> f.walkTopDown().count { it.isFile } }
-                  val msg = "Размер: ${fmt(sz)}\nФайлов: $cnt" + if (sel.size == 1) "\nИзменён: ${df.format(Date(sel.first().lastModified()))}\nПуть: ${sel.first().path}" else ""
+                  val sz = if (sel.any { restricted(it) }) sel.sumOf { (sh("du -sk ${q(it.path)}").second.trim().split(Regex("\\s+"))[0].toLongOrNull() ?: 0L) * 1024 }
+                           else sel.sumOf { f -> f.walkTopDown().filter { it.isFile }.sumOf { it.length() } }
+                  val msg = "Размер: ${fmt(sz)}" + if (sel.size == 1) "\nИзменён: ${df.format(Date(mod(sel.first())))}\nПуть: ${sel.first().path}" else ""
                   AlertDialog.Builder(this).setTitle(if (sel.size == 1) sel.first().name else "Выбрано: ${sel.size}").setMessage(msg).setPositiveButton("ОК", null).show()
               }
+              private fun settings() {
+                  val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(22), dp(10), dp(22), 0) }
+                  val sw = Switch(this).apply { text = "Показывать Android/data и Android/obb (через Shizuku)"; isChecked = prefs.getBoolean("shz", false) }
+                  val st = TextView(this).apply { text = shzStatus(); textSize = 13f; setTextColor(0xFF6B7280.toInt()); setPadding(0, dp(6), 0, dp(14)) }
+                  val hs = Switch(this).apply { text = "Показывать скрытые файлы"; isChecked = hidden }
+                  sw.setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean("shz", on).apply(); if (on) shzAsk(); st.text = shzStatus(); refresh() }
+                  hs.setOnCheckedChangeListener { _, on -> hidden = on; prefs.edit().putBoolean("hid", on).apply(); refresh() }
+                  box.addView(sw); box.addView(st); box.addView(hs)
+                  AlertDialog.Builder(this).setTitle("Настройки").setView(box).setPositiveButton("Готово", null)
+                      .setNeutralButton("Открыть Shizuku") { _, _ -> packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")?.let { startActivity(it) } ?: toast("Shizuku не установлен") }.show()
+              }
               private fun more() {
-                  val o = arrayOf("Создать папку", "Создать файл", "В ZIP", "Распаковать", "Поделиться", "Свойства", "Выделить все", "Поиск", "Сортировка", if (hidden) "Скрыть скрытые" else "Показать скрытые", "Домой (память)")
+                  val o = arrayOf("Создать папку", "Создать файл", "Добавить в ZIP", "Распаковать ZIP", "Поделиться", "Свойства", "Выделить все", "Поиск", "Сортировка", "В начало (память)", "Настройки")
                   AlertDialog.Builder(this).setItems(o) { _, w ->
                       when (w) {
-                          0 -> input("Новая папка", "Новая папка") { n -> bg { if (uniq(File(cwd, n)).mkdirs()) null else "Не удалось" } }
-                          1 -> input("Новый файл", "новый.txt") { n -> bg { if (uniq(File(cwd, n)).createNewFile()) null else "Не удалось" } }
+                          0 -> input("Новая папка", "Новая папка") { n -> bg { val t = uniq(File(cwd, n)); if (useSh(t)) shErr(sh("mkdir -p ${q(t.path)}")) else if (t.mkdirs()) null else "Не удалось" } }
+                          1 -> input("Новый файл", "новый.txt") { n -> bg { val t = uniq(File(cwd, n)); if (useSh(t)) shErr(sh("touch ${q(t.path)}")) else if (t.createNewFile()) null else "Не удалось" } }
                           2 -> zip()
-                          3 -> if (sel.size == 1 && sel.first().extension.equals("zip", true)) unzip(sel.first()) else toast("Выберите один .zip")
-                          4 -> if (sel.size == 1 && sel.first().isFile) share() else toast("Выберите один файл")
+                          3 -> if (sel.size == 1 && sel.first().extension.equals("zip", true) && !noShz()) unzip(sel.first()) else if (sel.size != 1) toast("Выберите один .zip")
+                          4 -> if (sel.size == 1 && sel.first().isFile && !noShz()) share() else if (sel.size != 1) toast("Выберите один файл")
                           5 -> info()
                           6 -> { sel.addAll(items); refresh() }
                           7 -> input("Поиск", query) { query = it; refresh() }
                           8 -> AlertDialog.Builder(this).setItems(arrayOf("По имени", "По размеру", "По дате")) { _, s -> sortMode = s; refresh() }.show()
-                          9 -> { hidden = !hidden; refresh() }
-                          10 -> { cwd = root; query = ""; refresh() }
+                          9 -> { cwd = root; query = ""; refresh() }
+                          10 -> settings()
                       }
                   }.show()
-              }
-              private fun icon(f: File) = if (f.isDirectory) "📁" else when (f.extension.lowercase()) {
-                  "zip", "rar", "7z", "tar", "gz" -> "🗜️"; "jpg", "jpeg", "png", "gif", "webp" -> "🖼️"
-                  "mp3", "wav", "ogg", "flac", "m4a" -> "🎵"; "mp4", "mkv", "webm", "avi" -> "🎬"
-                  "txt", "md", "pdf", "doc", "docx" -> "📄"; "apk" -> "🤖"; else -> "📎"
               }
               private fun fmt(b: Long) = when { b < 1024 -> "$b Б"; b < 1048576 -> "%.1f КБ".format(b / 1024.0); b < 1073741824 -> "%.1f МБ".format(b / 1048576.0); else -> "%.2f ГБ".format(b / 1073741824.0) }
           }
