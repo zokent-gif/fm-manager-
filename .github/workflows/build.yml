@@ -6,6 +6,8 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -38,7 +40,7 @@ jobs:
           android {
               namespace = "com.example.fm"
               compileSdk = 34
-              defaultConfig { applicationId = "com.example.fm"; minSdk = 26; targetSdk = 34; versionCode = 6; versionName = "1.5" }
+              defaultConfig { applicationId = "com.example.fm"; minSdk = 26; targetSdk = 34; versionCode = 7; versionName = "1.6" }
               compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
               kotlinOptions { jvmTarget = "17" }
           }
@@ -342,16 +344,31 @@ jobs:
               private fun len(f: File) = meta[f.path]?.second ?: f.length()
               private fun mod(f: File) = meta[f.path]?.third ?: f.lastModified()
               private fun exists(f: File) = if (useSh(f)) sh("test -e ${q(f.path)}").first == 0 else f.exists()
-              private fun listDir(d: File): List<File> {
-                  meta.clear()
-                  if (arc != null) return listArc()
-                  if (restricted(d)) {
-                      if (!shzReady()) return emptyList()
-                      return sh("cd ${q(d.path)} && stat -c '%F|%s|%Y|%n' * .[!.]* ..?* 2>/dev/null").second.lines().mapNotNull { l ->
+              private var lastErr = ""
+              private fun shList(d: File): List<File> {
+                  lastErr = ""
+                  if (!shzReady()) return emptyList()
+                  val paths = listOf(d.path, d.path.replaceFirst("/storage/emulated/0", "/sdcard"), d.path.replaceFirst("/storage/emulated/0", "/data/media/0")).distinct()
+                  val log = StringBuilder()
+                  for (pth in paths) {
+                      val r = sh("cd ${q(pth)} && stat -c '%F|%s|%Y|%n' * .[!.]* ..?* 2>/dev/null")
+                      val res = r.second.lines().mapNotNull { l ->
                           val s = l.split("|", limit = 4)
                           if (s.size < 4) null else File(d, s[3]).also { meta[it.path] = Triple(s[0] == "directory", s[1].toLongOrNull() ?: 0L, (s[2].toLongOrNull() ?: 0L) * 1000) }
                       }
+                      if (res.isNotEmpty()) return res
+                      val r2 = sh("ls -1Ap ${q(pth)} 2>&1")
+                      val names = r2.second.lines().filter { it.isNotBlank() }
+                      if (r2.first == 0 && names.isNotEmpty()) return names.map { n -> val dir = n.endsWith("/"); File(d, n.trimEnd('/')).also { meta[it.path] = Triple(dir, 0L, 0L) } }
+                      log.append(r2.second.trim().take(120)).append(" [код ").append(r2.first).append("] ")
                   }
+                  lastErr = log.toString().ifBlank { "папка пуста или нет доступа" }
+                  return emptyList()
+              }
+              private fun listDir(d: File): List<File> {
+                  meta.clear()
+                  if (arc != null) return listArc()
+                  if (restricted(d)) return shList(d)
                   return d.listFiles()?.toList() ?: emptyList()
               }
               private fun appOf(f: File): Pair<Drawable, String>? {
@@ -444,7 +461,11 @@ jobs:
               }
 
               private fun refresh() {
-                  var base = listDir(cwd)
+                  if (arc == null && restricted(cwd) && shzReady()) { val d = cwd; Thread { val l = listDir(d); runOnUiThread { if (cwd == d) render(l) } }.start() }
+                  else render(listDir(cwd))
+              }
+              private fun render(base0: List<File>) {
+                  var base = base0
                   if (query.isNotBlank()) base = if (restricted(cwd) || arc != null) base.filter { it.name.contains(query, true) } else cwd.walkTopDown().drop(1).filter { it.name.contains(query, true) }.take(500).toList()
                   val cmp = when (sortMode) { 1 -> compareByDescending<File> { len(it) }; 2 -> compareByDescending { mod(it) }; else -> compareBy<File, String>(String.CASE_INSENSITIVE_ORDER) { it.name } }
                   items = base.filter { hidden || !it.name.startsWith(".") }.sortedWith(compareByDescending<File> { isDir(it) }.then(cmp))
@@ -455,7 +476,7 @@ jobs:
                   closeV.visibility = if (selecting) View.VISIBLE else View.GONE
                   titleTv.text = if (selecting) "Выбрано: ${sel.size}" else if (arc != null) arc!!.name else if (cwd == root) "Память" else if (cwd in roots) "Карта памяти" else (appOf(cwd)?.second ?: cwd.name)
                   pathTv.text = (if (query.isNotBlank()) "Поиск «$query» • " else "") + (if (arc != null) "${arc!!.name}!/$arcDir" else cwd.path)
-                  empty.text = if (arc != null) "Архив пуст" else if (restricted(cwd) && !shzReady()) "Нет доступа к этой папке.\nВключите Shizuku в настройках (значок шестерёнки)" else "Здесь пусто"
+                  empty.text = if (arc != null) "Архив пуст" else if (restricted(cwd) && !shzReady()) "Нет доступа к этой папке.\nВключите Shizuku в настройках (значок шестерёнки)" else if (restricted(cwd) && lastErr.isNotEmpty()) "Shizuku не вернул файлы:\n$lastErr" else "Здесь пусто"
                   adapter.notifyDataSetChanged()
               }
               private fun toggle(f: File) { if (!sel.remove(f)) sel.add(f); refresh() }
@@ -541,6 +562,9 @@ jobs:
                   val th = Switch(this).apply { text = "Миниатюры изображений и apk"; isChecked = prefs.getBoolean("thumbs", true); setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean("thumbs", on).apply(); refresh() } }
                   val da = Switch(this).apply { text = "Удалять архив после распаковки"; isChecked = prefs.getBoolean("delarc", false); setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean("delarc", on).apply() } }
                   box.addView(sw); box.addView(st); box.addView(hs); box.addView(th); box.addView(da)
+                  val tb = TextView(this).apply { text = "Проверить связь с Shizuku"; textSize = 15f; setTextColor(cPri); setPadding(0, dp(14), 0, dp(6))
+                      setOnClickListener { Thread { val r = sh("id; ls -1 /sdcard/Android/data 2>&1 | head -5"); runOnUiThread { AlertDialog.Builder(this@MainActivity).setTitle("Ответ Shizuku").setMessage("код ${r.first}\n${r.second.trim().take(500)}").setPositiveButton("ОК", null).show() } }.start() } }
+                  box.addView(tb)
                   AlertDialog.Builder(this).setTitle("Настройки").setView(box).setPositiveButton("Готово", null)
                       .setNeutralButton("Открыть Shizuku") { _, _ -> packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")?.let { startActivity(it) } ?: toast("Shizuku не установлен") }.show()
               }
@@ -889,3 +913,9 @@ jobs:
         with:
           name: FileManager-apk
           path: app/build/outputs/apk/debug/*.apk
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk fm-manager.apk
+          gh release create "v${{ github.run_number }}" fm-manager.apk --repo "${{ github.repository }}" --target "${{ github.sha }}" --title "fm manager v${{ github.run_number }}" --notes "Автоматическая сборка #${{ github.run_number }}" --latest
