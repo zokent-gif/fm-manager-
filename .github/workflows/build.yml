@@ -17,7 +17,7 @@ jobs:
           gradle-version: 8.9
       - name: Generate project
         run: |
-          mkdir -p app/src/main/java/com/example/fm app/src/main/res/xml app/src/main/res/values app/src/main/res/values-night
+          mkdir -p app/src/main/java/com/example/fm app/src/main/res/xml app/src/main/res/values app/src/main/res/values-night app/src/main/res/drawable app/src/main/res/mipmap-anydpi-v26
           cat > settings.gradle.kts <<'EOF0'
           pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
           dependencyResolutionManagement { repositories { google(); mavenCentral() } }
@@ -38,7 +38,7 @@ jobs:
           android {
               namespace = "com.example.fm"
               compileSdk = 34
-              defaultConfig { applicationId = "com.example.fm"; minSdk = 24; targetSdk = 34; versionCode = 3; versionName = "1.2" }
+              defaultConfig { applicationId = "com.example.fm"; minSdk = 26; targetSdk = 34; versionCode = 6; versionName = "1.5" }
               compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
               kotlinOptions { jvmTarget = "17" }
           }
@@ -46,6 +46,10 @@ jobs:
               implementation("androidx.core:core-ktx:1.13.1")
               implementation("dev.rikka.shizuku:api:13.1.5")
               implementation("dev.rikka.shizuku:provider:13.1.5")
+              implementation("net.lingala.zip4j:zip4j:2.11.5")
+              implementation("org.apache.commons:commons-compress:1.26.2")
+              implementation("org.tukaani:xz:1.9")
+              implementation("com.github.junrar:junrar:7.5.5")
           }
           EOF3
           cat > app/src/main/AndroidManifest.xml <<'EOF4'
@@ -56,7 +60,7 @@ jobs:
               <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="32"/>
               <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"/>
               <queries><package android:name="moe.shizuku.privileged.api"/></queries>
-              <application android:label="fm manager" android:requestLegacyExternalStorage="true"
+              <application android:label="fm manager" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round" android:requestLegacyExternalStorage="true"
                   android:theme="@style/AppTheme">
                   <activity android:name=".MainActivity" android:exported="true">
                       <intent-filter>
@@ -86,7 +90,47 @@ jobs:
           <?xml version="1.0" encoding="utf-8"?>
           <resources><style name="AppTheme" parent="android:Theme.DeviceDefault.NoActionBar"/></resources>
           EOF7
-          cat > app/src/main/java/com/example/fm/MainActivity.kt <<'EOF8'
+          cat > app/src/main/res/values/colors.xml <<'EOF8'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources><color name="ic_bg">#1E293B</color></resources>
+          EOF8
+          cat > app/src/main/res/drawable/ic_fg.xml <<'EOF9'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+              <path android:fillColor="#E59A1F" android:pathData="M31,26 H47 A3,3 0 0 1 50,29 V38 H28 V29 A3,3 0 0 1 31,26 Z"/>
+              <path android:fillColor="#FFB82E" android:pathData="M33,32 H75 A5,5 0 0 1 80,37 V63 A5,5 0 0 1 75,68 H33 A5,5 0 0 1 28,63 V37 A5,5 0 0 1 33,32 Z"/>
+              <path android:fillColor="#FFFFFF" android:pathData=" M50,32 h4 v3 h-4 z M54,36 h4 v3 h-4 z M50,40 h4 v3 h-4 z M54,44 h4 v3 h-4 z M50,48 h4 v3 h-4 z M54,52 h4 v3 h-4 z"/>
+              <path android:fillColor="#FFFFFF" android:pathData="M52,56 H56 A2,2 0 0 1 58,58 V62 A2,2 0 0 1 56,64 H52 A2,2 0 0 1 50,62 V58 A2,2 0 0 1 52,56 Z"/>
+              <path android:strokeColor="#FFFFFF" android:strokeWidth="3.2" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M42,85 V75 Q42,71 46,71 M38,77 H46 M52,80 Q52,76 56,76 Q60,76 60,80 V85 M60,80 Q60,76 64,76 Q68,76 68,80 V85 M52,76 V85"/>
+          </vector>
+          EOF9
+          cat > app/src/main/res/drawable/ic_mono.xml <<'EOF10'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+              <path android:fillColor="#000000" android:pathData="M31,26 H47 A3,3 0 0 1 50,29 V38 H28 V29 A3,3 0 0 1 31,26 Z"/>
+              <path android:fillColor="#000000" android:fillType="evenOdd" android:pathData="M33,32 H75 A5,5 0 0 1 80,37 V63 A5,5 0 0 1 75,68 H33 A5,5 0 0 1 28,63 V37 A5,5 0 0 1 33,32 Z  M50,32 h4 v3 h-4 z M54,36 h4 v3 h-4 z M50,40 h4 v3 h-4 z M54,44 h4 v3 h-4 z M50,48 h4 v3 h-4 z M54,52 h4 v3 h-4 z M52,56 H56 A2,2 0 0 1 58,58 V62 A2,2 0 0 1 56,64 H52 A2,2 0 0 1 50,62 V58 A2,2 0 0 1 52,56 Z"/>
+              <path android:strokeColor="#000000" android:strokeWidth="3.2" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M42,85 V75 Q42,71 46,71 M38,77 H46 M52,80 Q52,76 56,76 Q60,76 60,80 V85 M60,80 Q60,76 64,76 Q68,76 68,80 V85 M52,76 V85"/>
+          </vector>
+          EOF10
+          cat > app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml <<'EOF11'
+          <?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@color/ic_bg"/>
+              <foreground android:drawable="@drawable/ic_fg"/>
+              <monochrome android:drawable="@drawable/ic_mono"/>
+          </adaptive-icon>
+          EOF11
+          cat > app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml <<'EOF12'
+          <?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@color/ic_bg"/>
+              <foreground android:drawable="@drawable/ic_fg"/>
+              <monochrome android:drawable="@drawable/ic_mono"/>
+          </adaptive-icon>
+          EOF12
+          cat > app/src/main/java/com/example/fm/MainActivity.kt <<'EOF13'
           package com.example.fm
 
           import android.app.Activity
@@ -105,22 +149,46 @@ jobs:
           import android.os.Bundle
           import android.os.Environment
           import android.provider.Settings
+          import android.text.InputType
           import android.text.TextUtils
+          import net.lingala.zip4j.ZipFile as Z4
+          import net.lingala.zip4j.exception.ZipException
+          import net.lingala.zip4j.model.FileHeader
+          import net.lingala.zip4j.model.ZipParameters
+          import net.lingala.zip4j.model.enums.CompressionLevel
+          import net.lingala.zip4j.model.enums.EncryptionMethod
           import android.view.*
           import android.webkit.MimeTypeMap
           import android.widget.*
           import androidx.core.content.FileProvider
           import rikka.shizuku.Shizuku
           import java.io.File
+          import java.io.InputStream
+          import java.io.OutputStream
+          import java.util.concurrent.Executors
+          import android.util.LruCache
+          import com.github.junrar.Archive
+          import org.apache.commons.compress.archivers.sevenz.SevenZFile
+          import org.apache.commons.compress.archivers.sevenz.SevenZMethod
+          import org.apache.commons.compress.archivers.sevenz.SevenZMethodConfiguration
+          import org.apache.commons.compress.archivers.sevenz.SevenZOutputFile
+          import org.apache.commons.compress.archivers.tar.TarArchiveEntry
+          import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
+          import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
+          import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
+          import org.apache.commons.compress.compressors.bzip2.BZip2CompressorOutputStream
+          import org.apache.commons.compress.compressors.gzip.GzipCompressorInputStream
+          import org.apache.commons.compress.compressors.gzip.GzipCompressorOutputStream
+          import org.apache.commons.compress.compressors.xz.XZCompressorInputStream
+          import org.apache.commons.compress.compressors.xz.XZCompressorOutputStream
           import java.text.SimpleDateFormat
           import java.util.*
-          import java.util.zip.*
           import kotlin.math.cos
           import kotlin.math.sin
 
           object G { const val PLUS = 0; const val COPY = 1; const val CUT = 2; const val PASTE = 3; const val RENAME = 4; const val DELETE = 5
               const val NEWDIR = 6; const val NEWFILE = 7; const val ZIP = 8; const val UNZIP = 9; const val SHARE = 10; const val INFO = 11
-              const val ALL = 12; const val SEARCH = 13; const val SORT = 14; const val HOME = 15; const val SETTINGS = 16; const val CLOSE = 17 }
+              const val ALL = 12; const val SEARCH = 13; const val SORT = 14; const val HOME = 15; const val SETTINGS = 16; const val CLOSE = 17; const val TEST = 18; const val STAR = 19 }
 
           /** Круглая кнопка с нарисованной иконкой (без текста). */
           class GlyphView(c: Context, val type: Int, var fg: Int, var bg: Int = 0) : View(c) {
@@ -155,13 +223,15 @@ jobs:
                       G.HOME -> { P(0f, .5f, .5f, .05f, 1f, .5f); P(.15f, .42f, .15f, .95f, .85f, .95f, .85f, .42f) }
                       G.SETTINGS -> { C(.5f, .5f, .26f); for (i in 0 until 8) { val a = i * Math.PI / 4; L(.5f + .38f * cos(a).toFloat(), .5f + .38f * sin(a).toFloat(), .5f + .52f * cos(a).toFloat(), .5f + .52f * sin(a).toFloat()) } }
                       G.CLOSE -> { L(.1f, .1f, .9f, .9f); L(.9f, .1f, .1f, .9f) }
+                      G.STAR -> { val h = Path(); for (i in 0 until 10) { val r = if (i % 2 == 0) .52f else .22f; val a = -Math.PI / 2 + i * Math.PI / 5; val x = X(.5f + r * cos(a).toFloat()); val y = X(.5f + r * sin(a).toFloat()); if (i == 0) h.moveTo(x, y) else h.lineTo(x, y) }; h.close(); cv.drawPath(h, p) }
+                      G.TEST -> { Q(.5f, 0f, 1f, .2f, 1f, .55f, .5f, 1f, 0f, .55f, 0f, .2f); P(.28f, .5f, .45f, .66f, .75f, .32f) }
                   }
               }
           }
 
           /** Значок файла/папки; для папок приложений рисует иконку приложения. */
           class IconView(c: Context) : View(c) {
-              var dir = false; var checked = false; var color = 0; var label = ""; var app: Drawable? = null
+              var dir = false; var checked = false; var color = 0; var label = ""; var app: Drawable? = null; var thumb: Bitmap? = null
               var f1 = 0; var f2 = 0; var ck = 0; var ckFg = 0
               private val p = Paint(Paint.ANTI_ALIAS_FLAG)
               override fun onDraw(cv: Canvas) {
@@ -171,6 +241,7 @@ jobs:
                       p.style = Paint.Style.STROKE; p.color = ckFg; p.strokeWidth = w * .08f; p.strokeCap = Paint.Cap.ROUND; p.strokeJoin = Paint.Join.ROUND
                       cv.drawPath(Path().apply { moveTo(w * .3f, h * .52f); lineTo(w * .45f, h * .66f); lineTo(w * .72f, h * .36f) }, p); return
                   }
+                  thumb?.let { b -> val sh = BitmapShader(b, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP); val m = Matrix(); m.setScale(w / b.width, h / b.height); sh.setLocalMatrix(m); p.shader = sh; cv.drawRoundRect(0f, 0f, w, h, w * .18f, w * .18f, p); p.shader = null; return }
                   app?.let { it.setBounds(0, 0, width, height); it.draw(cv); return }
                   p.style = Paint.Style.FILL
                   if (dir) {
@@ -188,14 +259,26 @@ jobs:
               }
           }
 
+          class AEntry(val name: String, val dir: Boolean, val size: Long, val time: Long, val enc: Boolean = false)
+          class PwNeeded : Exception("Нужен пароль")
+
           class MainActivity : Activity() {
               private val root: File = Environment.getExternalStorageDirectory()
               private var cwd = root
               private var items = listOf<File>()
               private val meta = HashMap<String, Triple<Boolean, Long, Long>>()
               private val apps = HashMap<String, Pair<Drawable, String>?>()
-              private val appDirs = setOf("${root.path}/Android/data", "${root.path}/Android/obb")
+              private val reR = Regex("^/(storage/[^/]+|sdcard)/Android/(data|obb)(/.*)?$")
+              private val reA = Regex("^/(storage/[^/]+|sdcard)/Android/(data|obb)$")
               private val sel = linkedSetOf<File>()
+              private val roots: List<File> by lazy {
+                  val l = LinkedHashSet<File>(); l.add(root)
+                  try { getExternalFilesDirs(null).filterNotNull().forEach { d -> val i = d.path.indexOf("/Android/"); if (i > 0) l.add(File(d.path.substring(0, i))) } } catch (e: Exception) { }
+                  l.toList()
+              }
+              private val thumbs = LruCache<String, Bitmap>(300)
+              private val thumbTried = HashSet<String>()
+              private val pool = Executors.newFixedThreadPool(3)
               private var clip = listOf<File>()
               private var cut = false
               private var hidden = false
@@ -236,7 +319,7 @@ jobs:
               }
 
               // ---------- Shizuku ----------
-              private fun restricted(f: File) = listOf("data", "obb").any { f.path == "${root.path}/Android/$it" || f.path.startsWith("${root.path}/Android/$it/") }
+              private fun restricted(f: File) = reR.matches(f.path)
               private fun shzReady() = prefs.getBoolean("shz", false) && try { Shizuku.pingBinder() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED } catch (t: Throwable) { false }
               private fun shzStatus() = try {
                   if (!Shizuku.pingBinder()) "Shizuku не запущен. Запустите его в приложении Shizuku."
@@ -261,6 +344,7 @@ jobs:
               private fun exists(f: File) = if (useSh(f)) sh("test -e ${q(f.path)}").first == 0 else f.exists()
               private fun listDir(d: File): List<File> {
                   meta.clear()
+                  if (arc != null) return listArc()
                   if (restricted(d)) {
                       if (!shzReady()) return emptyList()
                       return sh("cd ${q(d.path)} && stat -c '%F|%s|%Y|%n' * .[!.]* ..?* 2>/dev/null").second.lines().mapNotNull { l ->
@@ -273,7 +357,7 @@ jobs:
               private fun appOf(f: File): Pair<Drawable, String>? {
                   if (!isDir(f)) return null
                   val par = f.parentFile?.path ?: return null
-                  if (par !in appDirs) return null
+                  if (!reA.matches(par)) return null
                   if (!apps.containsKey(f.name)) apps[f.name] = try { val pm = packageManager; pm.getApplicationIcon(f.name) to pm.getApplicationLabel(pm.getApplicationInfo(f.name, 0)).toString() } catch (e: Exception) { null }
                   return apps[f.name]
               }
@@ -299,7 +383,7 @@ jobs:
                           background = GradientDrawable().apply { cornerRadius = dp(20).toFloat(); setColor(if (ck) cSel else cCard) }
                       }
                       card.addView(IconView(ctx).apply {
-                          dir = d; checked = ck; this.app = app?.first; f1 = cFolder; f2 = cFolder2; this.ck = cPri; ckFg = cOnPri
+                          dir = d; checked = ck; this.app = app?.first; f1 = cFolder; f2 = cFolder2; this.ck = cPri; ckFg = cOnPri; thumb = if (!d) thumbOf(f) else null
                           if (!d) { val k = kind(f); color = k.first; label = k.second }
                       }, LinearLayout.LayoutParams(dp(44), dp(44)))
                       val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), 0, 0, 0) }
@@ -354,13 +438,14 @@ jobs:
               @Deprecated("") override fun onBackPressed() {
                   if (sel.isNotEmpty()) { sel.clear(); refresh() }
                   else if (query.isNotEmpty()) { query = ""; refresh() }
-                  else if (cwd != root && cwd.parentFile != null) { cwd = cwd.parentFile!!; refresh() }
+                  else if (arc != null) { if (arcDir.isEmpty()) exitArc() else { val t = arcDir.trimEnd('/'); arcDir = if (t.contains('/')) t.substringBeforeLast('/') + "/" else "" }; refresh() }
+                  else if (cwd !in roots && cwd.parentFile != null) { cwd = cwd.parentFile!!; refresh() }
                   else super.onBackPressed()
               }
 
               private fun refresh() {
                   var base = listDir(cwd)
-                  if (query.isNotBlank()) base = if (restricted(cwd)) base.filter { it.name.contains(query, true) } else cwd.walkTopDown().drop(1).filter { it.name.contains(query, true) }.take(500).toList()
+                  if (query.isNotBlank()) base = if (restricted(cwd) || arc != null) base.filter { it.name.contains(query, true) } else cwd.walkTopDown().drop(1).filter { it.name.contains(query, true) }.take(500).toList()
                   val cmp = when (sortMode) { 1 -> compareByDescending<File> { len(it) }; 2 -> compareByDescending { mod(it) }; else -> compareBy<File, String>(String.CASE_INSENSITIVE_ORDER) { it.name } }
                   items = base.filter { hidden || !it.name.startsWith(".") }.sortedWith(compareByDescending<File> { isDir(it) }.then(cmp))
                   sel.retainAll(items.toSet())
@@ -368,19 +453,19 @@ jobs:
                   val c = if (selecting) cSel else cBg
                   top.setBackgroundColor(c); window.statusBarColor = c
                   closeV.visibility = if (selecting) View.VISIBLE else View.GONE
-                  titleTv.text = if (selecting) "Выбрано: ${sel.size}" else if (cwd == root) "Память" else (appOf(cwd)?.second ?: cwd.name)
-                  pathTv.text = (if (query.isNotBlank()) "Поиск «$query» • " else "") + cwd.path
-                  empty.text = if (restricted(cwd) && !shzReady()) "Нет доступа к этой папке.\nВключите Shizuku в настройках (значок шестерёнки)" else "Здесь пусто"
+                  titleTv.text = if (selecting) "Выбрано: ${sel.size}" else if (arc != null) arc!!.name else if (cwd == root) "Память" else if (cwd in roots) "Карта памяти" else (appOf(cwd)?.second ?: cwd.name)
+                  pathTv.text = (if (query.isNotBlank()) "Поиск «$query» • " else "") + (if (arc != null) "${arc!!.name}!/$arcDir" else cwd.path)
+                  empty.text = if (arc != null) "Архив пуст" else if (restricted(cwd) && !shzReady()) "Нет доступа к этой папке.\nВключите Shizuku в настройках (значок шестерёнки)" else "Здесь пусто"
                   adapter.notifyDataSetChanged()
               }
               private fun toggle(f: File) { if (!sel.remove(f)) sel.add(f); refresh() }
 
               // ---------- открытие ----------
               private fun open(f: File) {
+                  if (arc != null) { if (isDir(f)) { arcDir = inner(f) + "/"; refresh() } else openEntry(f); return }
                   if (isDir(f)) { cwd = f; query = ""; refresh(); return }
                   if (restricted(f)) { toast("Скопируйте файл в обычную папку, чтобы открыть"); return }
-                  if (f.extension.equals("zip", true)) AlertDialog.Builder(this).setTitle(f.name).setItems(arrayOf("Распаковать сюда", "Открыть другим приложением")) { _, w -> if (w == 0) unzip(f) else view(f) }.show()
-                  else view(f)
+                  if (isArc(f)) openArc(f) else view(f)
               }
               private fun mime(f: File) = MimeTypeMap.getSingleton().getMimeTypeFromExtension(f.extension.lowercase()) ?: "*/*"
               private fun uri(f: File) = FileProvider.getUriForFile(this, "$packageName.fp", f)
@@ -440,32 +525,6 @@ jobs:
                       .setPositiveButton("Удалить") { _, _ -> bg { var r: String? = "Удалено"; l.forEach { if (useSh(it)) { shErr(sh("rm -rf ${q(it.path)}"))?.let { e -> r = e } } else it.deleteRecursively() }; r } }
                       .setNegativeButton("Отмена", null).show()
               }
-              private fun zip() {
-                  if (noShz()) return
-                  val l = sel.toList()
-                  input("Имя архива", if (l.size == 1) l[0].nameWithoutExtension + ".zip" else "archive.zip") { n -> bg {
-                      val out = uniq(File(cwd, if (n.endsWith(".zip", true)) n else "$n.zip"))
-                      ZipOutputStream(out.outputStream().buffered()).use { z ->
-                          for (f in l) f.walkTopDown().filter { it.isFile && it != out }.forEach {
-                              z.putNextEntry(ZipEntry(it.relativeTo(f.parentFile!!).path)); it.inputStream().use { i -> i.copyTo(z) }; z.closeEntry()
-                          }
-                      }
-                      "Архив создан"
-                  } }
-              }
-              private fun unzip(f: File) = bg {
-                  val dest = uniq(File(f.parentFile, f.nameWithoutExtension)); dest.mkdirs()
-                  ZipInputStream(f.inputStream().buffered()).use { z ->
-                      var e = z.nextEntry
-                      while (e != null) {
-                          val o = File(dest, e.name)
-                          if (!o.canonicalPath.startsWith(dest.canonicalPath + File.separator)) throw SecurityException("Небезопасный архив")
-                          if (e.isDirectory) o.mkdirs() else { o.parentFile?.mkdirs(); o.outputStream().use { z.copyTo(it) } }
-                          e = z.nextEntry
-                      }
-                  }
-                  "Распаковано в ${dest.name}"
-              }
               private fun info() {
                   val sz = if (sel.any { restricted(it) }) sel.sumOf { (sh("du -sk ${q(it.path)}").second.trim().split(Regex("\\s+"))[0].toLongOrNull() ?: 0L) * 1024 }
                            else sel.sumOf { f -> f.walkTopDown().filter { it.isFile }.sumOf { it.length() } }
@@ -479,7 +538,9 @@ jobs:
                   val hs = Switch(this).apply { text = "Показывать скрытые файлы"; isChecked = hidden }
                   sw.setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean("shz", on).apply(); if (on) shzAsk(); st.text = shzStatus(); refresh() }
                   hs.setOnCheckedChangeListener { _, on -> hidden = on; prefs.edit().putBoolean("hid", on).apply(); refresh() }
-                  box.addView(sw); box.addView(st); box.addView(hs)
+                  val th = Switch(this).apply { text = "Миниатюры изображений и apk"; isChecked = prefs.getBoolean("thumbs", true); setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean("thumbs", on).apply(); refresh() } }
+                  val da = Switch(this).apply { text = "Удалять архив после распаковки"; isChecked = prefs.getBoolean("delarc", false); setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean("delarc", on).apply() } }
+                  box.addView(sw); box.addView(st); box.addView(hs); box.addView(th); box.addView(da)
                   AlertDialog.Builder(this).setTitle("Настройки").setView(box).setPositiveButton("Готово", null)
                       .setNeutralButton("Открыть Shizuku") { _, _ -> packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")?.let { startActivity(it) } ?: toast("Shizuku не установлен") }.show()
               }
@@ -489,11 +550,19 @@ jobs:
                   val dlg = Dialog(this); dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
                   val acts = ArrayList<Pair<Int, () -> Unit>>()
                   fun add(t: Int, a: () -> Unit) { acts.add(t to a) }
+                  if (arc != null) {
+                      if (sel.isNotEmpty()) { add(G.UNZIP) { extractDlg(arc!!, sel.map { inner(it) }) }; if (arcWritable) { if (sel.size == 1) add(G.RENAME) { renameInArc() }; add(G.DELETE) { delFromArc() } } }
+                      else add(G.UNZIP) { extractDlg(arc!!, null) }
+                      if (clip.isNotEmpty() && arcWritable) add(G.PASTE) { addToArc() }
+                      add(G.TEST) { testArc() }; add(G.INFO) { arcInfo() }; add(G.ALL) { sel.addAll(items); refresh() }
+                      add(G.SORT) { AlertDialog.Builder(this).setItems(arrayOf("По имени", "По размеру", "По дате")) { _, s -> sortMode = s; refresh() }.show() }
+                      add(G.CLOSE) { exitArc(); refresh() }
+                  } else {
                   if (sel.isNotEmpty()) {
                       add(G.COPY) { doClip(false) }; add(G.CUT) { doClip(true) }
                       if (sel.size == 1) add(G.RENAME) { rename() }
                       add(G.DELETE) { delete() }; add(G.ZIP) { zip() }
-                      if (sel.size == 1 && sel.first().extension.equals("zip", true)) add(G.UNZIP) { if (!noShz()) unzip(sel.first()) }
+                      if (sel.size == 1 && isArc(sel.first())) add(G.UNZIP) { if (!noShz()) extractDlg(sel.first(), null) }
                       if (sel.size == 1 && !isDir(sel.first())) add(G.SHARE) { if (!noShz()) share() }
                       add(G.INFO) { info() }
                   }
@@ -503,8 +572,10 @@ jobs:
                   add(G.ALL) { sel.addAll(items); refresh() }
                   add(G.SEARCH) { input("Поиск", query) { query = it; refresh() } }
                   add(G.SORT) { AlertDialog.Builder(this).setItems(arrayOf("По имени", "По размеру", "По дате")) { _, s -> sortMode = s; refresh() }.show() }
-                  add(G.HOME) { cwd = root; query = ""; sel.clear(); refresh() }
+                  add(G.HOME) { storages() }
+                  add(G.STAR) { bookmarks() }
                   add(G.SETTINGS) { settings() }
+                  }
                   val box = LinearLayout(this).apply {
                       orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(22), dp(14), dp(26))
                       background = GradientDrawable().apply { cornerRadii = floatArrayOf(dp(28).toFloat(), dp(28).toFloat(), dp(28).toFloat(), dp(28).toFloat(), 0f, 0f, 0f, 0f); setColor(cCard) }
@@ -522,9 +593,296 @@ jobs:
                   dlg.window?.apply { setBackgroundDrawable(ColorDrawable(0)); setGravity(Gravity.BOTTOM); setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT) }
                   dlg.show()
               }
+              // ---------- архивы: ZIP, 7z, RAR, TAR(.gz/.bz2/.xz), GZ/BZ2/XZ ----------
+              private var arc: File? = null
+              private var arcDir = ""
+              private var arcPass: CharArray? = null
+              private var arcEntries: List<AEntry> = emptyList()
+              private val arcWritable: Boolean get() = arc?.let { fmtOf(it) == "zip" } ?: false
+              private fun fmtOf(f: File): String {
+                  val n = f.name.lowercase()
+                  return when {
+                      n.endsWith(".zip") || n.endsWith(".jar") -> "zip"
+                      n.endsWith(".7z") -> "7z"
+                      n.endsWith(".rar") -> "rar"
+                      n.endsWith(".tar") || n.endsWith(".tgz") || n.endsWith(".tbz") || n.endsWith(".tbz2") || n.endsWith(".txz") || n.endsWith(".tar.gz") || n.endsWith(".tar.bz2") || n.endsWith(".tar.xz") -> "tar"
+                      n.endsWith(".gz") || n.endsWith(".bz2") || n.endsWith(".xz") -> "single"
+                      else -> ""
+                  }
+              }
+              private fun isArc(f: File) = !isDir(f) && fmtOf(f).isNotEmpty()
+              private fun baseName(a: File) = a.nameWithoutExtension.removeSuffix(".tar")
+              private fun norm(s: String) = s.replace('\\', '/').removePrefix("./").removePrefix("/")
+              private fun dn(name: String, dir: Boolean) = norm(name).trimEnd('/') + (if (dir) "/" else "")
+              private fun inner(f: File) = f.path.substringAfter("!/")
+              private fun exitArc() { arc = null; arcDir = ""; arcPass = null; arcEntries = emptyList(); sel.clear() }
+              private fun needPw(e: Exception) = e is PwNeeded || e is org.apache.commons.compress.PasswordRequiredException
+              private fun err(e: Exception): String = if (e is ZipException && e.type == ZipException.Type.WRONG_PASSWORD) { arcPass = null; "Неверный пароль" } else (e.message ?: "Ошибка")
+              private fun zipOf(a: File, pw: CharArray?): Z4 { val z = Z4(a); if (pw == null && z.isEncrypted) throw PwNeeded(); if (pw != null) z.setPassword(pw); return z }
+              private fun decomp(f: File): InputStream {
+                  val raw = f.inputStream().buffered(); val n = f.name.lowercase()
+                  return when {
+                      n.endsWith(".gz") || n.endsWith(".tgz") -> GzipCompressorInputStream(raw)
+                      n.endsWith(".bz2") || n.endsWith(".tbz") || n.endsWith(".tbz2") -> BZip2CompressorInputStream(raw)
+                      n.endsWith(".xz") || n.endsWith(".txz") -> XZCompressorInputStream(raw)
+                      else -> raw
+                  }
+              }
+
+              /** Обход архива любого формата; содержимое записи читается лениво через write(). */
+              private fun walk(f: File, pw: CharArray?, cb: (AEntry, (OutputStream) -> Unit) -> Unit) {
+                  when (fmtOf(f)) {
+                      "zip" -> { val z = zipOf(f, pw); for (h in z.fileHeaders) cb(AEntry(dn(h.fileName, h.isDirectory), h.isDirectory, h.uncompressedSize, h.lastModifiedTimeEpoch, h.isEncrypted), { os -> z.getInputStream(h).use { it.copyTo(os) } }) }
+                      "7z" -> {
+                          val b = SevenZFile.builder().setFile(f); if (pw != null) b.setPassword(pw)
+                          b.get().use { sz ->
+                              var e = sz.nextEntry
+                              while (e != null) {
+                                  val en = e; val t = try { en.lastModifiedDate.time } catch (x: Exception) { 0L }
+                                  cb(AEntry(dn(en.name, en.isDirectory), en.isDirectory, en.size, t), { os -> val buf = ByteArray(65536); while (true) { val r = sz.read(buf); if (r < 0) break; os.write(buf, 0, r) } })
+                                  e = sz.nextEntry
+                              }
+                          }
+                      }
+                      "rar" -> {
+                          val a = if (pw != null) Archive(f, String(pw)) else Archive(f)
+                          a.use {
+                              val hs = a.getFileHeaders()
+                              if (pw == null && hs.any { x -> x.isEncrypted() }) throw PwNeeded()
+                              for (h in hs) { val d = h.isDirectory(); cb(AEntry(dn(h.getFileName(), d), d, h.getFullUnpackSize(), h.getMTime()?.time ?: 0L, h.isEncrypted()), { os -> a.extractFile(h, os) }) }
+                          }
+                      }
+                      "tar" -> TarArchiveInputStream(decomp(f)).use { t ->
+                          var e: TarArchiveEntry? = t.nextEntry
+                          while (e != null) {
+                              val en = e ?: break
+                              cb(AEntry(dn(en.name, en.isDirectory), en.isDirectory, en.size, en.lastModifiedDate.time), { os -> t.copyTo(os) })
+                              e = t.nextEntry
+                          }
+                      }
+                      "single" -> decomp(f).use { src -> cb(AEntry(f.nameWithoutExtension, false, 0L, f.lastModified()), { os -> src.copyTo(os) }) }
+                      else -> throw Exception("Формат не поддерживается")
+                  }
+              }
+
+              private fun askPass(cb: (CharArray) -> Unit) {
+                  val e = EditText(this).apply { hint = "Пароль"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD }
+                  val box = FrameLayout(this).apply { setPadding(dp(20), dp(8), dp(20), 0); addView(e) }
+                  AlertDialog.Builder(this).setTitle("Архив защищён паролем").setView(box)
+                      .setPositiveButton("ОК") { _, _ -> val pw = e.text.toString().toCharArray(); if (arc != null) arcPass = pw; cb(pw) }
+                      .setNegativeButton("Отмена", null).show()
+              }
+              /** Фоновая работа с архивом; при необходимости запрашивает пароль и повторяет. */
+              private fun bgPw(a: File, job: (CharArray?) -> String?) {
+                  fun attempt(pw: CharArray?) {
+                      Thread {
+                          var msg: String? = null; var again = false
+                          try { msg = job(pw) } catch (e: Exception) { if (needPw(e) && pw == null) again = true else msg = err(e) }
+                          runOnUiThread { if (again) askPass { attempt(it) } else { sel.clear(); refresh(); msg?.let { toast(it) } } }
+                      }.start()
+                  }
+                  attempt(if (arc == a) arcPass else null)
+              }
+              private fun openArc(f: File) {
+                  fun attempt(pw: CharArray?) {
+                      Thread {
+                          try {
+                              val l = ArrayList<AEntry>(); walk(f, pw) { e, _ -> l.add(e) }
+                              runOnUiThread { arc = f; arcDir = ""; arcPass = pw; arcEntries = l; sel.clear(); refresh() }
+                          } catch (e: Exception) { runOnUiThread { if (needPw(e) && pw == null) askPass { attempt(it) } else toast("Не удалось открыть архив: " + (e.message ?: "")) } }
+                      }.start()
+                  }
+                  attempt(null)
+              }
+              private fun listArc(): List<File> {
+                  val a = arc ?: return emptyList(); val out = LinkedHashMap<String, File>()
+                  for (h in arcEntries) {
+                      val n = h.name; if (!n.startsWith(arcDir) || n == arcDir) continue
+                      val rest = n.removePrefix(arcDir); val seg = rest.substringBefore('/'); if (seg.isEmpty()) continue
+                      val d = rest.contains('/'); val f = File("${a.path}!/$arcDir$seg")
+                      if (!out.containsKey(f.path)) { out[f.path] = f; meta[f.path] = Triple(d, if (d) 0L else h.size, h.time) }
+                  }
+                  return out.values.toList()
+              }
+              private fun doExtract(a: File, names: List<String>?, dest: File, pw: CharArray?): String {
+                  dest.mkdirs(); var n = 0; val dc = dest.canonicalPath + File.separator
+                  walk(a, pw) { e, write ->
+                      val nm = e.name.trimEnd('/')
+                      if (nm.isNotEmpty() && (names == null || names.any { nm == it || nm.startsWith("$it/") })) {
+                          val out = File(dest, nm)
+                          if (!out.canonicalPath.startsWith(dc)) throw SecurityException("Небезопасный архив")
+                          if (e.dir) out.mkdirs() else { out.parentFile?.mkdirs(); out.outputStream().buffered().use { write(it) }; n++ }
+                      }
+                  }
+                  return "Распаковано файлов: $n"
+              }
+              private fun extractDlg(a: File, names: List<String>?) {
+                  val base = a.parentFile ?: cwd
+                  fun go(dest: File) = bgPw(a) { pw ->
+                      val m = doExtract(a, names, dest, pw)
+                      if (arc == null && names == null && prefs.getBoolean("delarc", false)) a.delete()
+                      m
+                  }
+                  AlertDialog.Builder(this).setTitle("Распаковать").setItems(arrayOf("Сюда", "В папку «${baseName(a)}»", "В другую папку…")) { _, w ->
+                      when (w) { 0 -> go(base); 1 -> go(File(base, baseName(a))); else -> pickFolder(base, "Куда распаковать") { go(it) } }
+                  }.show()
+              }
+              private fun pickFolder(start: File, title: String, cb: (File) -> Unit) {
+                  var dir = if (start.isDirectory) start else root
+                  var subs = listOf<File>()
+                  val lv = ListView(this); val ad = ArrayAdapter<String>(this, android.R.layout.simple_list_item_1); lv.adapter = ad
+                  lateinit var dlg: AlertDialog
+                  fun load() { subs = dir.listFiles()?.filter { it.isDirectory && !it.name.startsWith(".") }?.sortedBy { it.name.lowercase() } ?: emptyList(); ad.clear(); ad.add(".. (наверх)"); ad.addAll(subs.map { it.name }); dlg.setTitle(dir.path) }
+                  lv.setOnItemClickListener { _, _, i, _ -> if (i == 0) { dir.parentFile?.let { dir = it } } else dir = subs[i - 1]; load() }
+                  dlg = AlertDialog.Builder(this).setTitle(title).setView(lv).setPositiveButton("Выбрать") { _, _ -> cb(dir) }.setNegativeButton("Отмена", null).create()
+                  dlg.show(); load()
+              }
+              private fun openEntry(f: File) {
+                  val a = arc ?: return; val n = inner(f)
+                  bgPw(a) { pw ->
+                      val d = File(cacheDir, "arc"); d.deleteRecursively(); d.mkdirs()
+                      doExtract(a, listOf(n), d, pw)
+                      val out = File(d, n); runOnUiThread { if (out.exists()) view(out) else toast("Не удалось открыть") }
+                      null
+                  }
+              }
+              private fun testArc() {
+                  val a = arc ?: return
+                  bgPw(a) { pw ->
+                      var bad = 0
+                      val nul = object : OutputStream() { override fun write(b: Int) {}; override fun write(b: ByteArray, o: Int, l: Int) {} }
+                      walk(a, pw) { e, write -> if (!e.dir) { try { write(nul) } catch (x: Exception) { if (needPw(x)) throw x; bad++ } } }
+                      if (bad == 0) "Архив в порядке" else "Повреждено файлов: $bad"
+                  }
+              }
+              private fun arcInfo() {
+                  val a = arc ?: return; val files = arcEntries.filter { !it.dir }
+                  val comment = if (fmtOf(a) == "zip") try { Z4(a).comment } catch (e: Exception) { null } else null
+                  AlertDialog.Builder(this).setTitle(a.name).setMessage("Формат: ${fmtOf(a).uppercase()}\nФайлов: ${files.size}\nРазмер распакованного: ${fmt(files.sumOf { it.size })}\nРазмер архива: ${fmt(a.length())}\nПароль: ${if (arcPass != null || files.any { it.enc }) "есть" else "нет"}" + (if (!comment.isNullOrBlank()) "\nКомментарий: $comment" else "")).setPositiveButton("ОК", null).show()
+              }
+              private fun reload(a: File, pw: CharArray?) { val l = ArrayList<AEntry>(); walk(a, pw) { e, _ -> l.add(e) }; arcEntries = l }
+              private fun addToArc() {
+                  val a = arc ?: return; val src = clip
+                  if (src.isEmpty()) { toast("Сначала скопируйте файлы"); return }
+                  bgPw(a) { pw ->
+                      val z = zipOf(a, pw); val pr = ZipParameters().apply { rootFolderNameInZip = arcDir; if (pw != null) { isEncryptFiles = true; encryptionMethod = EncryptionMethod.AES } }
+                      for (f in src) if (f.isDirectory) z.addFolder(f, pr) else z.addFile(f, pr)
+                      reload(a, pw); "Добавлено: ${src.size}"
+                  }
+              }
+              private fun delFromArc() {
+                  val a = arc ?: return; val ns = sel.map { inner(it) }
+                  AlertDialog.Builder(this).setTitle("Удалить из архива: ${ns.size}?").setMessage("Это действие нельзя отменить.")
+                      .setPositiveButton("Удалить") { _, _ -> bgPw(a) { pw ->
+                          val z = zipOf(a, pw)
+                          val hs = z.fileHeaders.filter { h -> val x = norm(h.fileName); ns.any { n -> x.trimEnd('/') == n || x.startsWith("$n/") } }.map { it.fileName }
+                          if (hs.isNotEmpty()) z.removeFiles(hs)
+                          reload(a, pw); "Удалено"
+                      } }.setNegativeButton("Отмена", null).show()
+              }
+              private fun renameInArc() {
+                  val a = arc ?: return; val f = sel.first(); val n = inner(f)
+                  input("Переименовать в архиве", f.name) { nn -> bgPw(a) { pw ->
+                      val z = zipOf(a, pw); val pre = n.substringBeforeLast('/', ""); val full = if (pre.isEmpty()) nn else "$pre/$nn"
+                      val map = HashMap<String, String>()
+                      for (h in z.fileHeaders) { val x = norm(h.fileName); if (x.trimEnd('/') == n || x.startsWith("$n/")) map[h.fileName] = full + x.substring(n.length) }
+                      if (map.isEmpty()) "Не найдено" else { z.renameFiles(map); reload(a, pw); null }
+                  } }
+              }
+
+              // ---------- создание архивов ----------
+              private val exts = listOf(".zip", ".7z", ".tar", ".tar.gz", ".tar.bz2", ".tar.xz")
+              private fun zip() {
+                  if (noShz()) return
+                  val l = sel.toList()
+                  val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(22), dp(10), dp(22), 0) }
+                  val name = EditText(this).apply { setText(if (l.size == 1) l[0].nameWithoutExtension else "archive") }
+                  val fs = Spinner(this).apply { adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, arrayOf("ZIP", "7z", "TAR", "TAR.GZ", "TAR.BZ2", "TAR.XZ")) }
+                  val pw = EditText(this).apply { hint = "Пароль (только ZIP, необязательно)"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD }
+                  val lv = Spinner(this).apply { adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, arrayOf("Быстро", "Обычное сжатие", "Максимальное сжатие")); setSelection(1) }
+                  box.addView(name); box.addView(fs); box.addView(pw); box.addView(lv)
+                  AlertDialog.Builder(this).setTitle("Создать архив").setView(box).setPositiveButton("Создать") { _, _ ->
+                      val n = name.text.toString().trim(); val pass = pw.text.toString(); val fi = fs.selectedItemPosition; val li = lv.selectedItemPosition
+                      if (n.isEmpty() || n.contains('/')) toast("Неверное имя")
+                      else if (pass.isNotEmpty() && fi != 0) toast("Пароль доступен только для ZIP")
+                      else bg { try { createArc(l, n, fi, li, pass); "Архив создан" } catch (e: Exception) { err(e) } }
+                  }.setNegativeButton("Отмена", null).show()
+              }
+              private fun createArc(src: List<File>, nameIn: String, fi: Int, lv: Int, pass: String) {
+                  var base = nameIn; for (e in exts) if (base.lowercase().endsWith(e)) base = base.dropLast(e.length)
+                  val out = uniq(File(cwd, base + exts[fi]))
+                  val all = src.flatMap { r -> r.walkTopDown().map { it to it.relativeTo(r.parentFile!!).path.replace('\\', '/') }.toList() }
+                  when (fi) {
+                      0 -> {
+                          val z = Z4(out); val pr = ZipParameters().apply { compressionLevel = arrayOf(CompressionLevel.FASTEST, CompressionLevel.NORMAL, CompressionLevel.MAXIMUM)[lv]; if (pass.isNotEmpty()) { isEncryptFiles = true; encryptionMethod = EncryptionMethod.AES } }
+                          if (pass.isNotEmpty()) z.setPassword(pass.toCharArray())
+                          for (f in src) if (f.isDirectory) z.addFolder(f, pr) else z.addFile(f, pr)
+                      }
+                      1 -> SevenZOutputFile(out).use { o ->
+                          o.setContentMethods(listOf(SevenZMethodConfiguration(SevenZMethod.LZMA2, intArrayOf(1, 5, 9)[lv])))
+                          for ((f, n) in all) {
+                              val e = o.createArchiveEntry(f, if (f.isDirectory) "$n/" else n); o.putArchiveEntry(e)
+                              if (f.isFile) f.inputStream().use { i -> val b = ByteArray(65536); while (true) { val r = i.read(b); if (r < 0) break; o.write(b, 0, r) } }
+                              o.closeArchiveEntry()
+                          }
+                      }
+                      else -> {
+                          val raw = out.outputStream().buffered()
+                          val comp: OutputStream = when (fi) { 3 -> GzipCompressorOutputStream(raw); 4 -> BZip2CompressorOutputStream(raw); 5 -> XZCompressorOutputStream(raw); else -> raw }
+                          TarArchiveOutputStream(comp).use { t ->
+                              t.setLongFileMode(TarArchiveOutputStream.LONGFILE_POSIX); t.setBigNumberMode(TarArchiveOutputStream.BIGNUMBER_POSIX)
+                              for ((f, n) in all) { t.putArchiveEntry(TarArchiveEntry(f, n)); if (f.isFile) f.inputStream().use { it.copyTo(t) }; t.closeArchiveEntry() }
+                          }
+                      }
+                  }
+              }
+
+              // ---------- хранилища, избранное, миниатюры ----------
+              private fun goTo(d: File) { exitArc(); cwd = d; query = ""; refresh() }
+              private fun storages() {
+                  if (roots.size == 1) { goTo(root); return }
+                  AlertDialog.Builder(this).setTitle("Хранилища").setItems(roots.map { if (it == root) "Память телефона" else "Карта: ${it.name}" }.toTypedArray()) { _, i -> goTo(roots[i]) }.show()
+              }
+              private fun bms(): MutableList<String> = (prefs.getString("bm", "") ?: "").split("\n").filter { it.isNotBlank() }.toMutableList()
+              private fun saveBms(l: List<String>) = prefs.edit().putString("bm", l.joinToString("\n")).apply()
+              private fun bookmarks() {
+                  val l = bms()
+                  val b = AlertDialog.Builder(this).setTitle("Избранное").setNeutralButton("Добавить эту папку") { _, _ -> if (arc == null && cwd.path !in l) { l.add(cwd.path); saveBms(l); toast("Добавлено") } }
+                  if (l.isNotEmpty()) {
+                      b.setItems(l.map { File(it).name.ifEmpty { it } }.toTypedArray()) { _, i -> val d = File(l[i]); if (d.isDirectory) goTo(d) else toast("Папки нет") }
+                      b.setNegativeButton("Удалить…") { _, _ -> AlertDialog.Builder(this).setTitle("Удалить из избранного").setItems(l.toTypedArray()) { _, i -> l.removeAt(i); saveBms(l) }.show() }
+                  } else b.setMessage("Пока пусто")
+                  b.show()
+              }
+              private val imgExt = setOf("jpg", "jpeg", "png", "gif", "webp", "bmp")
+              private fun thumbOf(f: File): Bitmap? {
+                  thumbs.get(f.path)?.let { return it }
+                  if (!prefs.getBoolean("thumbs", true) || isDir(f) || restricted(f) || arc != null) return null
+                  val e = f.extension.lowercase(); if (e !in imgExt && e != "apk") return null
+                  if (thumbTried.add(f.path)) pool.execute {
+                      val b = try { makeThumb(f, e) } catch (t: Throwable) { null }
+                      if (b != null) { thumbs.put(f.path, b); runOnUiThread { adapter.notifyDataSetChanged() } }
+                  }
+                  return null
+              }
+              private fun makeThumb(f: File, e: String): Bitmap? {
+                  val src: Bitmap
+                  if (e == "apk") {
+                      val ai = packageManager.getPackageArchiveInfo(f.path, 0)?.applicationInfo ?: return null
+                      ai.sourceDir = f.path; ai.publicSourceDir = f.path
+                      val d = ai.loadIcon(packageManager); val bm = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888)
+                      d.setBounds(0, 0, 96, 96); d.draw(Canvas(bm)); return bm
+                  } else {
+                      val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }; BitmapFactory.decodeFile(f.path, o)
+                      var k = 1; while (o.outWidth / k > 300) k *= 2
+                      src = BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = k }) ?: return null
+                  }
+                  val side = minOf(src.width, src.height)
+                  return Bitmap.createScaledBitmap(Bitmap.createBitmap(src, (src.width - side) / 2, (src.height - side) / 2, side, side), 96, 96, true)
+              }
               private fun fmt(b: Long) = when { b < 1024 -> "$b Б"; b < 1048576 -> "%.1f КБ".format(b / 1024.0); b < 1073741824 -> "%.1f МБ".format(b / 1048576.0); else -> "%.2f ГБ".format(b / 1073741824.0) }
           }
-          EOF8
+          EOF13
       - name: Build
         run: gradle assembleDebug --no-daemon
       - uses: actions/upload-artifact@v4
