@@ -40,7 +40,7 @@ jobs:
           android {
               namespace = "com.example.fm"
               compileSdk = 34
-              defaultConfig { applicationId = "com.example.fm"; minSdk = 26; targetSdk = 34; versionCode = 7; versionName = "1.6" }
+              defaultConfig { applicationId = "com.example.fm"; minSdk = 26; targetSdk = 34; versionCode = 8; versionName = "1.7" }
               compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
               kotlinOptions { jvmTarget = "17" }
           }
@@ -270,8 +270,8 @@ jobs:
               private var items = listOf<File>()
               private val meta = HashMap<String, Triple<Boolean, Long, Long>>()
               private val apps = HashMap<String, Pair<Drawable, String>?>()
-              private val reR = Regex("^/(storage/[^/]+|sdcard)/Android/(data|obb)(/.*)?$")
-              private val reA = Regex("^/(storage/[^/]+|sdcard)/Android/(data|obb)$")
+              private val reR = Regex("^(/storage/emulated/\\d+|/storage/[^/]+|/sdcard)/Android/(data|obb)(/.*)?$")
+              private val reA = Regex("^(/storage/emulated/\\d+|/storage/[^/]+|/sdcard)/Android/(data|obb)$")
               private val sel = linkedSetOf<File>()
               private val roots: List<File> by lazy {
                   val l = LinkedHashSet<File>(); l.add(root)
