@@ -19,8 +19,15 @@ jobs:
           gradle-version: 8.9
       - name: Unpack project
         run: |
-          unzip -q -o '*.zip'
-          d=$(dirname "$(find . -name settings.gradle.kts -not -path './.git/*' | head -1)")
+          z=$(find . -name '*.zip' -not -path './.git/*' | head -1)
+          if [ -z "$z" ]; then
+            echo "::error::В репозитории нет ZIP-файла проекта. Загрузите FileManager.zip: Add file -> Upload files"
+            exit 1
+          fi
+          echo "Найден архив: $z"
+          mkdir -p "$RUNNER_TEMP/src"
+          unzip -q -o "$z" -d "$RUNNER_TEMP/src"
+          d=$(dirname "$(find "$RUNNER_TEMP/src" -name settings.gradle.kts | head -1)")
           echo "PROJ=$d" >> "$GITHUB_ENV"
       - name: Build
         run: |
